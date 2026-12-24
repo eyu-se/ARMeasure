@@ -1,0 +1,199 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as G from '../src/geometry.ts';
+import * as M from '../src/model.ts';
+import * as D from '../src/drawing.ts';
+import * as S from '../src/sync.ts';
+import type { P2, V3 } from '../src/geometry.ts';
+
+const near = (a: number, b: number, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
+const aim = (from: V3, to: V3): V3 => { const d = G.sub3(to, from), l = G.len3(d); return [d[0] / l, d[1] / l, d[2] / l]; };
+
+/** The living room from the agreed mockups: 5.20 x 4.00, one rounded corner, a niche, a door and a window. */
+export const living = (over: Partial<M.Room> = {}): M.Room => ({
+  projectId: 'p', name: 'Living room', createdAt: '2026-12-25T00:00:00Z',
+  corners: [[0, 0], [5.2, 0], [5.2, 2.8], [4, 4], [0, 4]], bulges: [0, 0, Math.tan(Math.PI / 8), 0, 0], height: 2.8,
+  openings: [
+    { id: 'w', kind: 'window', wall: 1, offset: 0.6, width: 1.6, height: 1.2, sill: 0.9 },
+    { id: 'd', kind: 'door', wall: 4, offset: 0.4, width: 0.9, height: 2.1, sill: 0 },
+  ],
+  niches: [{ id: 'n', wall: 0, offset: 1.9, width: 1.4, height: 2.8, sill: 0, depth: 0.4 }],
+  columns: [], check: null, taped: [], capture: null, ...over,
+});
+
+test('the mockup room gives the numbers on the mockup', () => {
+  const v = M.show(living()), t = M.totals(v);
+  assert.equal(t.floor.toFixed(2), '21.05');
+  assert.equal(t.perimeter.toFixed(2), '18.68');
+  assert.equal(t.wallsNet.toFixed(2), '48.51');
+  assert.equal(t.volume.toFixed(2), '58.94');
+  assert.equal(v.walls[2].length.toFixed(2), '1.88');
+  near(v.walls[2].radius!, 1.2);
+  near(v.walls[2].sweep, Math.PI / 2);
+  assert.deepEqual(M.problems(v), []);
+});
+
+test('totals are the same whichever way round the corners were tapped', () => {
+  const r = living(), n = 5;
+  const back: M.Room = {
+    ...r, corners: [...r.corners].reverse(),
+    bulges: r.bulges.map((_, i) => -r.bulges[(2 * n - 2 - i) % n]),
+    niches: [{ ...r.niches[0], wall: 3 }],
+    openings: [{ ...r.openings[0], wall: 2 }, { ...r.openings[1], wall: 4 }],
+  };
+  const a = M.totals(M.show(r)), b = M.totals(M.show(back));
+  for (const k of ['floor', 'perimeter', 'wallsNet', 'volume'] as const) near(a[k], b[k]);
+  near(Math.abs(G.signedArea(M.outline(M.show(back)))), a.floor, 0.01);
+});
+
+test('arcs: half circle, inward curve and points on the arc', () => {
+  const half = G.arcOf([0, 0], [2, 0], 1);
+  near(half.radius, 1); near(half.length, Math.PI); near(half.centre[0], 1); near(half.centre[1], 0);
+  assert.ok(half.points[half.points.length >> 1][1] < -0.99, 'positive leans towards [dz, -dx]');
+  const inward = G.arcOf([0, 0], [2, 0], -0.4);
+  inward.points.forEach((p) => near(G.dist(p, inward.centre), inward.radius));
+  assert.ok(inward.points[4][1] > 0);
+});
+
+test('fitting recovers shallow, quarter and more-than-half arcs on both sides', () => {
+  for (const g of [0.05, -0.2, Math.tan(Math.PI / 8), -0.9, 1.6]) {
+    const pts = G.arcOf([1, 2], [3, 1], g).points, n = pts.length;
+    const f = G.fitArc([1, 2], [3, 1], [pts[n >> 2], pts[n >> 1], pts[(3 * n) >> 2]]);
+    near(f.bulge, g, 1e-6); assert.ok(f.miss < 0.002);
+  }
+  const wavy = G.fitArc([0, 0], [4, 0], [[1, -0.4], [2, 0.3], [3, -0.4]]);
+  assert.ok(wavy.miss > 0.2, 'a shape that is not an arc is reported');
+});
+
+test('a curve measured in 3D on a tilted surface', () => {
+  const pts = G.arcOf([0, 0], [1.7, 0], 0.4142).points.map(([x, y]): V3 => [x, y * 0.6, y * 0.8]);
+  const r = G.curveThrough([pts[0], pts[5], pts[11], pts[pts.length - 1]])!;
+  near(r.length, G.arcOf([0, 0], [1.7, 0], 0.4142).length, 1e-4);
+  assert.equal(G.curveThrough([[0, 0, 0], [1, 0, 0], [2, 0, 0]])!.radius, null);
+});
+
+test('area of a tilted rectangle', () => {
+  const r = G.surfaceArea([[0, 0, 0], [3, 0, 0], [3, 1.2, 1.6], [0, 1.2, 1.6]]);
+  near(r.area, 6); near(r.perimeter, 10); near(r.offPlane, 0);
+});
+
+test('aiming at a wall gives the distance along it and the height', () => {
+  const pos: V3 = [2, 0.1, 2.5], a: P2 = [0, 0], b: P2 = [5, 0];
+  const r = G.wallPoint(pos, aim(pos, [3.3, 0.9 - 1.4, 0]), -1.4, a, b)!;
+  near(r.along, 3.3); near(r.up, 0.9);
+  assert.equal(G.wallPoint(pos, aim(pos, [2, 0, 5]), -1.4, a, b), null, 'behind');
+  assert.equal(G.wallPoint(pos, [1, 0, 0], -1.4, a, b), null, 'along the wall');
+});
+
+test('hidden corner is where the two walls meet', () => {
+  const p = G.lineCrossing([1, 0], [2, 0], [4, 1], [4, 3])!;
+  near(p[0], 4); near(p[1], 0);
+  assert.equal(G.lineCrossing([0, 0], [1, 0], [0, 1], [1, 1.02]), null);
+});
+
+test('tape check rescales everything and can be undone', () => {
+  const big = living({ corners: living().corners.map(([x, z]) => [x * 1.03, z * 1.03] as P2) });
+  const fixed = M.setCheck(big, 0, 5.2);
+  const v = M.show(fixed);
+  near(v.walls[3].length, 4); near(v.walls[2].length, 1.2 * Math.PI / 2);
+  assert.deepEqual(v.walls.map((w) => w.source), ['tape', 'corrected', 'corrected', 'corrected', 'corrected']);
+  assert.deepEqual(M.setCheck(fixed, null), big);
+});
+
+test('typing a wall length keeps square corners and the scale', () => {
+  const box = living({ corners: [[0, 0], [5, 0], [5, 4], [0, 4]], bulges: [0, 0, 0, 0], niches: [], openings: [] });
+  const v = M.show(M.setWallLength(box, 0, 5.5));
+  assert.deepEqual(v.corners, [[0, 0], [5.5, 0], [5.5, 4], [0, 4]]);
+  const checked = M.setWallLength(M.setCheck(box, 1, 4.2), 0, 6);
+  near(M.scaleOf(checked), 1.05);
+  near(M.show(checked).walls[0].length, 6); near(M.show(checked).walls[1].length, 4.2);
+  const moved = M.moveCorner(checked, 1, [6.1, 0]);
+  near(M.scaleOf(moved), 1.05); near(M.show(moved).corners[1][0], 6.1);
+  assert.deepEqual(moved.taped, []);
+});
+
+test('problems are reported', () => {
+  const v = (o: Partial<M.Room>) => M.problems(M.show(living(o))).join(' ');
+  assert.match(v({ corners: [[0, 0], [5.2, 4], [5.2, 0], [4, 4], [0, 4]], bulges: [0, 0, 0, 0, 0] }), /cross/);
+  assert.match(v({ openings: [{ id: 'x', kind: 'door', wall: 1, offset: 2.5, width: 0.9, height: 2.1, sill: 0 }] }), /past the end/);
+  assert.match(v({ openings: [{ id: 'x', kind: 'door', wall: 2, offset: 0.1, width: 0.9, height: 2.1, sill: 0 }] }), /curved/);
+  assert.match(v({ openings: [{ id: 'x', kind: 'door', wall: 0, offset: 1, width: 1, height: 2.1, sill: 0 }] }), /overlap/);
+});
+
+test('units', () => {
+  assert.equal(M.formatLength(1.8849, 'm'), '1.88');
+  assert.equal(M.formatLength(1.205, 'cm'), '120.5');
+  assert.equal(M.formatLength(0.3048 * 6 - 0.0001, 'ft'), `6'0"`);
+  assert.equal(M.formatLength(2.8, 'ft'), `9'2"`);
+});
+
+test('typed lengths', () => {
+  assert.equal(M.parseLength(' 4,25 ', 'm'), 4.25);
+  assert.equal(M.parseLength('425', 'cm'), 4.25);
+  near(M.parseLength(`9' 6"`, 'ft')!, 9.5 * 0.3048); near(M.parseLength('9.5', 'ft')!, 9.5 * 0.3048); near(M.parseLength(`9'2½"`, 'ft')!, 110.5 * 0.0254);
+  assert.equal(M.parseLength('0', 'm'), null); assert.equal(M.parseLength('0', 'm', true), 0);
+  for (const bad of ['', '-2', '425', '4.2.5', '4m', '1e1']) assert.equal(M.parseLength(bad, 'm'), null, bad);
+});
+
+test('3D panels cover the net wall area', () => {
+  const v = M.show(living({ niches: [{ ...living().niches[0], sill: 0.5, height: 1.5 }] }));
+  const upright = M.panels(v).filter((p) => p[0][1] !== p[2][1]).reduce((s, p) => s + G.dist3(p[0], p[1]) * G.dist3(p[1], p[2]), 0);
+  near(upright, M.totals(v).wallsNet, 0.01);
+});
+
+test('drawings stay inside their reported box and carry every length', () => {
+  const v = M.show(M.setCheck(living(), 0, 5.2));
+  const d = D.planDrawing(v, { s: 60, text: 9, unit: 'm', numbers: true });
+  const words = d.shapes.flatMap((s) => (s.k === 'text' ? [s.s] : []));
+  for (const w of ['5.20 T', '1.90', '1.40', '0.40', '2.80', '0.60', '1.60', 'Curve 1.88', 'R 1.20', '4.00', '0.90', '2.70', '21.05 m²']) assert.ok(words.includes(w), `${w} is missing`);
+  for (const s of d.shapes) if (s.k === 'line') for (const [x, y] of s.pts) {
+    assert.ok(x >= d.box.x - 1e-6 && x <= d.box.x + d.box.w + 1e-6 && y >= d.box.y - 1e-6 && y <= d.box.y + d.box.h + 1e-6);
+  }
+  const s = D.fitScale(v, 500, 400, 9, (k) => D.planDrawing(v, { s: k, text: 9, unit: 'm' }));
+  const { box } = D.planDrawing(v, { s, text: 9, unit: 'm' });
+  assert.ok(box.w <= 500.01 && box.h <= 400.01 && (box.w > 450 || box.h > 360), JSON.stringify(box));
+  v.walls.forEach((_, i) => assert.ok(D.wallDrawing(v, i, { s: 60, text: 9, unit: 'cm' }).shapes.length > 3));
+});
+
+test('documents from outside are checked', () => {
+  assert.equal(M.invalid('room', living()), null);
+  assert.equal(M.invalid('project', { name: 'A', type: 'measurements', unit: 'm', createdAt: 'x' }), null);
+  assert.equal(M.invalid('measurement', { projectId: 'p', name: 'A', createdAt: 'x', tool: 'curve', points: [[0, 0, 0]], values: { length: 1 } }), null);
+  const bad: unknown[] = [null, [], {}, living({ height: NaN }), living({ corners: [[0, 0]] }), living({ bulges: [0] }), living({ taped: [9] }),
+    { ...living(), openings: [null] }, { ...living(), openings: [{ ...living().openings[0], wall: 7 }] }, living({ name: 'x'.repeat(81) })];
+  for (const b of bad) assert.ok(M.invalid('room', b), JSON.stringify(b)?.slice(0, 80));
+  assert.ok(M.invalid('measurement', { projectId: 'p', name: 'A', createdAt: 'x', tool: 'constructor', points: [], values: {} }));
+  assert.ok(M.invalid('constructor', living()));
+});
+
+// ---------- Sync ----------
+const item = (rev: number, name: string, over: Partial<S.LocalItem> = {}): S.LocalItem =>
+  ({ id: 'a', kind: 'room', rev, deleted: false, doc: living({ name }), edits: 1, dirty: true, theirs: null, ...over });
+const reply = (over: Partial<S.SyncReply>): S.SyncReply => ({ cursor: 1, saved: [], conflicts: [], rejected: [], changes: [], more: false, ...over });
+const wire = (rev: number, name: string): S.Item => ({ id: 'a', kind: 'room', rev, deleted: false, doc: living({ name }) });
+const apply = (now: S.LocalItem, sent: S.LocalItem[], r: Partial<S.SyncReply>) => S.applyReply(new Map([['a', now]]), sent, reply(r))[0];
+
+test('an edit made while syncing is still sent next time', () => {
+  const sent = item(1, 'one');
+  assert.equal(apply(sent, [sent], { saved: [{ id: 'a', rev: 2 }] }).dirty, false);
+  const later = apply(S.edited(sent, { doc: living({ name: 'two' }) }), [sent], { saved: [{ id: 'a', rev: 2 }], changes: [wire(2, 'one')] });
+  assert.deepEqual([later.dirty, later.rev, later.doc.name, later.theirs], [true, 2, 'two', null]);
+});
+
+test('a conflict keeps both versions until the user picks', () => {
+  const mine = item(1, 'mine');
+  const c = apply(mine, [mine], { conflicts: [wire(3, 'theirs')], changes: [wire(3, 'theirs')] });
+  assert.equal(c.doc.name, 'mine'); assert.equal(c.theirs!.doc.name, 'theirs');
+  assert.deepEqual(S.outgoing([c]), []);
+  const keep = S.resolve(c, 'mine');
+  assert.deepEqual([keep.rev, keep.dirty, keep.theirs, keep.doc.name], [3, true, null, 'mine']);
+  const take = S.resolve(c, 'theirs');
+  assert.deepEqual([take.rev, take.dirty, take.doc.name], [3, false, 'theirs']);
+});
+
+test('the same change on both sides is not a conflict, whatever the key order', () => {
+  const mine = item(1, 'same'), w = wire(2, 'same');
+  w.doc = Object.fromEntries(Object.entries(w.doc).reverse()) as unknown as M.Room;
+  const r = apply(mine, [mine], { conflicts: [w] });
+  assert.deepEqual([r.theirs, r.dirty, r.rev], [null, false, 2]);
+});
