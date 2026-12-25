@@ -2,34 +2,48 @@ name: Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, stage-1]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: mobile/package-lock.json
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
       - run: npm ci
-      - run: npm run check
+      - run: npm run typecheck
       - run: npx expo prebuild --platform android --no-install
+      # Only downloads the build tools, so a short outage of a download server doesn't fail the build.
+      - run: for i in 1 2 3 4; do ./gradlew help --quiet --no-daemon && exit 0; sleep $((i * 20)); done; exit 1
+        working-directory: mobile/android
       # Signed with the template's debug key. Fine for installing by hand, not for Google Play.
       - run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
-        working-directory: android
+        working-directory: mobile/android
+        env:
+          # Optional: set this repository variable to fill in the server address for testers.
+          EXPO_PUBLIC_SERVER_URL: ${{ vars.SERVER_URL }}
       - uses: actions/upload-artifact@v4
         with:
-          name: measure-trial-apk
-          path: android/app/build/outputs/apk/release/*.apk
+          name: measurements-apk
+          path: mobile/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
