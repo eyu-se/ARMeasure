@@ -4,8 +4,11 @@ Measure rooms with a phone's camera and turn them into dimensioned floor plans. 
 
 **Accuracy:** the product owner tried stage 1 on a phone and was happy with the result. No tape figures have been recorded yet. Everything after stage 1 has only been tested with a simulated camera, and nothing has been measured on an iPhone.
 
+The spec, decisions, architecture and status are in [`docs`](docs/README.md).
+
 | Folder | What it is |
 | --- | --- |
+| `docs` | Spec, decisions, architecture, data and API, status |
 | `shared` | Measuring maths, the room model, drawings and sync rules, used by everything else |
 | `mobile` | Android and iPhone app (React Native, Expo, ViroReact). `modules/room-scan` is the iPhone Pro scanner (RoomPlan) |
 | `web` | Web app and API (Next.js, PostgreSQL) |
