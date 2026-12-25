@@ -58,6 +58,20 @@ Every wall gets a level that the user can see:
 
 The draft opens over the plan. The user can accept, move or remove a wall, or set a single corner by hand in the camera view. The result is saved as an ordinary room, so exports, sync and the tape check work unchanged.
 
+## How it could beat setting points by hand
+
+A person sets each corner once. The scan sees each wall in dozens of pictures.
+
+1. **Many readings instead of one.** Fitting a wall to hundreds of points cancels out random aiming errors.
+2. **Two kinds of evidence.** The floor line and the depth are compared, and disagreements are flagged.
+3. **Correcting drift.** Seeing the same wall at the start and end shows how far tracking has wandered.
+4. **One or two tape readings.** Two walls at right angles correct the size and show the error that is left.
+5. **AI-assisted points.** For a doubtful corner, the user points roughly and the AI finds the exact corner.
+
+Averaging doesn't remove an error that is the same in every picture, such as a wrong floor level. That is why the floor and the tape check matter so much.
+
+If full scanning isn't accurate enough, number 5 alone would still improve the current method.
+
 ## What we reuse
 
 | Need | Already in the app |

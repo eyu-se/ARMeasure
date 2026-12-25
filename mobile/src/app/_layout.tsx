@@ -21,6 +21,7 @@ export default function Layout() {
         <Stack.Screen name="account" options={{ title: 'Account and sync' }} />
         <Stack.Screen name="project/[id]" options={{ title: 'Project' }} />
         <Stack.Screen name="room/[id]" options={{ title: 'Room' }} />
+        <Stack.Screen name="ai-test/[id]" options={{ title: 'AI test' }} />
         <Stack.Screen name="measure" options={{ title: 'Measure' }} />
       </Stack>
     </>

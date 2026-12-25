@@ -62,6 +62,11 @@ export default function RoomScreen() {
         <Photos ids={room.photos} of={room.name} onChange={(photos) => save({ ...room, photos })} />
       </Card>
       <Card>
+        <H2>AI test</H2>
+        <Body>Record this room so we can compare AI with the points you set and with a tape.</Body>
+        <Button title="Record and add tape readings" onPress={() => router.push(`/ai-test/${id}`)} />
+      </Card>
+      <Card>
         <H2>Room settings</H2>
         <Field label="Room name" value={name} onChangeText={(x) => { setName(x); if (x.trim() && x.trim() !== room.name) save(rename(room, x)); }} maxLength={80} />
         {!room.ceiling && <LengthField label="Ceiling height" metres={v.height} unit={unit} onSave={(m) => { if (m >= 0.5) save({ ...room, height: unscale(room, m) }); }} />}

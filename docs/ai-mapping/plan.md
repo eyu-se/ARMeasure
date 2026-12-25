@@ -6,8 +6,8 @@ Each stage starts only when the one before it passes.
 
 No product work yet. This stage answers the main question cheaply.
 
-1. Add a hidden **Record for AI test** button that saves pictures, positions and depth.
-2. Record 10 real rooms, and measure every wall with a tape.
+1. Add an **AI test** screen to each room that saves pictures, positions and depth. *Built.*
+2. Map 10 real rooms by setting points, record each one twice, and measure every wall with a tape.
 3. Run the candidate methods on the recordings:
    - A: ARCore depth only, no AI
    - B: AI floor line plus geometry
@@ -16,17 +16,17 @@ No product work yet. This stage answers the main question cheaply.
    - E: B combined with C or D
 4. Compare them with the tape and with setting points by hand.
 
-**The 10 rooms:** 3 easy, 4 furnished, 1 with plain white walls, 1 in poor light, 1 that isn't a rectangle. Use at least 2 phone models if possible.
+**The 10 rooms:** 3 easy, 4 furnished, 1 with plain white walls, 1 in poor light, 1 that isn't a rectangle. The phone is a Galaxy Note 20 Ultra, which [Google lists](https://developers.google.com/ar/devices) as supporting ARCore depth. A second, cheaper phone would show how the result carries over.
 
 **Test to pass**
 
 | Measure | Go | Change the plan | Stop |
 | --- | --- | --- | --- |
 | Rooms with the right number of walls | 8 of 10 | 5 to 7 | Under 5 |
-| Wall error without a tape, 9 of 10 walls | Within 10 cm or 3% | Within 20 cm or 6% | Worse |
-| Wall error after one tape reading, 9 of 10 walls | Within 5 cm or 1.5% | Within 10 cm or 3% | Worse |
+| Wall error after one tape reading, 9 of 10 walls | Smaller than with hand-set points, and within 3 cm or 1% | Within 5 cm or 1.5% | Worse |
+| Wall error without a tape, 9 of 10 walls | Smaller than with hand-set points | Within 10 cm or 3% | Worse |
 
-These limits are looser than the app's 3 cm or 1%, because the result is a draft. If method A alone passes, the feature could work offline and cost nothing to run.
+The product owner asked for the best possible accuracy, better than setting points. If a method lands in the middle column, it can still be used for quick drafts or for AI-assisted points. If method A alone passes, the feature could work offline and cost nothing to run.
 
 ## Stage B: first usable version
 
@@ -48,7 +48,7 @@ Choose from: live feedback while scanning, running on the phone without internet
 | --- | --- |
 | GPU time per room | $0.03 to $0.06, for 2 to 4 minutes at about [$0.80 an hour](https://gpurentalprices.com/serverless) |
 | 1,000 rooms a month | About $30 to $60, plus storage and start-up time |
-| Stage A | Under $20 of GPU time |
+| Stage A | $0 with Colab or an own PC, otherwise under $20 |
 
 The app is free, so accounts need a limit, for example 20 AI scans a month. The processing time is an assumption until Stage A.
 
@@ -70,10 +70,10 @@ The app is free, so accounts need a limit, for example 20 AI scans a month. The 
 
 ## Open decisions
 
-- [ ] Is a draft that needs checking acceptable, or must it be as accurate as setting points?
-- [ ] May pictures of rooms be sent to a server?
+- [x] Accuracy: as high as possible, better than setting points by hand
+- [x] Pictures of rooms may be sent to a server, if the user agrees first
+- [x] Test phone: Galaxy Note 20 Ultra
+- [x] The product owner records and tapes about 10 rooms
 - [ ] Is it fine that the first version needs internet?
-- [ ] Which Android phone will be used for the tests, and does it support ARCore depth?
-- [ ] Who records and tapes the 10 rooms?
+- [ ] Where to run the test: Colab, or an own PC with an NVIDIA card?
 - [ ] Monthly budget for GPU servers
-- [ ] Test the current app on a phone first, or start Stage A alongside it?

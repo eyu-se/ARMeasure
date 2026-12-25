@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import {
   ViroARScene, ViroARSceneNavigator, ViroBox, ViroMaterials, ViroNode, ViroPolyline, ViroSphere, ViroText,
-  ViroTrackingStateConstants, type ViroCameraARHitTest, type ViroCameraTransform,
+  ViroTrackingStateConstants, type ViroCameraARHitTest, type ViroCaptureConditions, type ViroRecordingOptions, type ViroRecordingResult, type ViroCameraTransform,
 } from '@reactvision/react-viro';
 import { StyleSheet } from 'react-native';
 import { alongWall, arcOf, average, curvedWallPoint, dist3, floorPoint, floorSensitivity, median, overheadPoint, wallPoint, yOnVertical, type P2, type V3 } from '../../../shared/src/index.ts';
@@ -29,6 +29,8 @@ export type ArState = {
   floorY: number | null;
   floorSeen: number | null;
   cameraY: number;
+  /** Which way the camera points, in radians, seen from above. */
+  heading: number;
   cursor: Spot | null;
   tooFar: boolean;
   /** Lines and dots to draw in the room. */
@@ -38,7 +40,7 @@ export type ArState = {
   from: V3 | null;
 };
 const initial: ArState = {
-  aim: { on: 'none' }, tracking: 'starting', reason: 0, floorY: null, floorSeen: null, cameraY: 0, cursor: null, tooFar: false, marks: [], dots: [], from: null,
+  aim: { on: 'none' }, tracking: 'starting', reason: 0, floorY: null, floorSeen: null, cameraY: 0, heading: 0, cursor: null, tooFar: false, marks: [], dots: [], from: null,
 };
 
 const lostText: Record<number, string> = {
@@ -79,7 +81,7 @@ class ArSession {
     if (aim.on !== 'surface') this.keep(t, this.spotFor(pos, fwd));
     if (t - this.lastDraw < 40) return; // redraw at most 25 times a second
     this.lastDraw = t;
-    const patch: Partial<ArState> = { cameraY: pos[1], cursor: this.spots[this.spots.length - 1]?.spot ?? null };
+    const patch: Partial<ArState> = { cameraY: pos[1], heading: Math.atan2(fwd[2], fwd[0]), cursor: this.spots[this.spots.length - 1]?.spot ?? null };
     if (aim.on === 'find-floor') {
       this.floorHits = this.floorHits.filter((h) => h.t > t - 700);
       patch.floorSeen = this.floorHits.length >= 5 ? median(this.floorHits.map((h) => h.y)) : null;
@@ -160,6 +162,16 @@ class ArSession {
 }
 
 export const session = new ArSession();
+
+/** The parts of the camera view used to record a test for AI mapping. */
+export type Recorder = {
+  startRecording(dir: string, options?: ViroRecordingOptions): Promise<{ success: boolean; error?: string }>;
+  stopRecording(): Promise<ViroRecordingResult>;
+  isRecordingSupported(options?: ViroRecordingOptions): Promise<boolean>;
+  getCaptureConditions(): Promise<ViroCaptureConditions>;
+};
+/** Set while a camera view is open. */
+export const camera: { recorder: Recorder | null } = { recorder: null };
 export const useAr = () => useSyncExternalStore(session.subscribe, session.get, session.get);
 
 ViroMaterials.createMaterials({
@@ -169,7 +181,8 @@ ViroMaterials.createMaterials({
 const text = StyleSheet.create({ label: { fontSize: 14, color: '#FFFFFF', textAlign: 'center', textAlignVertical: 'center' } }).label;
 const lift = (p: V3): V3 => [p[0], p[1] + 0.004, p[2]];
 
-function Scene() {
+function Scene({ arSceneNavigator }: { arSceneNavigator?: Recorder }) {
+  camera.recorder = arSceneNavigator ?? null;
   const s = useAr();
   const flat = s.aim.on === 'floor', c = s.cursor?.at;
   const finding = s.aim.on === 'find-floor' || s.aim.on === 'surface';
@@ -203,7 +216,7 @@ function Scene() {
 
 export function ArView({ depth, onError }: { depth?: boolean; onError: (message: string) => void }) {
   return (
-    <ViroARSceneNavigator style={StyleSheet.absoluteFill} initialScene={{ scene: Scene }} autofocus worldAlignment="Gravity" provider="none"
-      depthEnabled={depth} onARSessionError={(e) => onError(JSON.stringify(e))} />
+    <ViroARSceneNavigator style={StyleSheet.absoluteFill} initialScene={{ scene: Scene as never }} autofocus worldAlignment="Gravity" provider="none"
+      depthEnabled={depth} depthCaptureEnabled={depth} onARSessionError={(e) => onError(JSON.stringify(e))} />
   );
 }

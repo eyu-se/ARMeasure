@@ -8,7 +8,7 @@
 | [measuring.md](measuring.md) | How camera points become corners, curves, heights and areas |
 | [data-and-sync.md](data-and-sync.md) | What is stored, how offline sync works, and the server API |
 | [status.md](status.md) | What is implemented, what was tested and how, and what is left |
-| [ai-mapping](ai-mapping/README.md) | Proposal, not agreed: mapping a room with AI and an ordinary camera |
+| [ai-mapping](ai-mapping/README.md) | Mapping a room with AI and an ordinary camera: plan, and the test in progress |
 
 Setup, deployment and test commands are in the [main README](../README.md).
 

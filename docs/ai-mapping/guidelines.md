@@ -14,6 +14,15 @@
 
 These are starting points. Stage A will show which ones matter.
 
+## For the test rooms
+
+1. Map the room by setting points, as usual, and save it. Don't add a tape check.
+2. Open the room and choose **Record and add tape readings**.
+3. Record twice.
+4. Measure every wall you can reach at floor level, from corner to corner, and type in the lengths.
+5. Note anything unusual, such as white walls or a mirror.
+6. Send each file. They can be large, so use Wi-Fi.
+
 ## For the screens
 
 - Call the result a **draft** until the user has checked it.

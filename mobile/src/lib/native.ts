@@ -21,7 +21,7 @@ export const saveItems = (items: LocalItem[]) => db.withTransactionSync(() => {
 export const getMeta = (key: string) => db.getAllSync<{ value: string }>('select value from meta where key = ?', key)[0]?.value ?? null;
 export const setMeta = (key: string, value: string) => { db.runSync('insert or replace into meta (key, value) values (?, ?)', key, value); };
 /** Removes all projects and the sync position, but keeps the server address. */
-export const wipe = () => db.withTransactionSync(() => { if (folder.exists) folder.delete(); db.runSync('delete from photos'); db.runSync('delete from items'); db.runSync(`delete from meta where key in ('cursor', 'owner')`); });
+export const wipe = () => db.withTransactionSync(() => { if (folder.exists) folder.delete(); const tests = new Directory(Paths.document, 'ai-tests'); if (tests.exists) tests.delete(); db.runSync(`delete from meta where key like 'ai-test:%'`); db.runSync('delete from photos'); db.runSync('delete from items'); db.runSync(`delete from meta where key in ('cursor', 'owner')`); });
 
 /** If the phone can't read its secure storage, the app opens signed out instead of not opening at all. */
 export const getToken = (): string | null => { try { return SecureStore.getItem('token'); } catch { return null; } };
