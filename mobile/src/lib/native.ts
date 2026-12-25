@@ -23,7 +23,8 @@ export const setMeta = (key: string, value: string) => { db.runSync('insert or r
 /** Removes all projects and the sync position, but keeps the server address. */
 export const wipe = () => db.withTransactionSync(() => { if (folder.exists) folder.delete(); db.runSync('delete from photos'); db.runSync('delete from items'); db.runSync(`delete from meta where key in ('cursor', 'owner')`); });
 
-export const getToken = () => SecureStore.getItem('token');
+/** If the phone can't read its secure storage, the app opens signed out instead of not opening at all. */
+export const getToken = (): string | null => { try { return SecureStore.getItem('token'); } catch { return null; } };
 export const setToken = async (token: string | null) => { if (token) await SecureStore.setItemAsync('token', token); else await SecureStore.deleteItemAsync('token'); };
 export const newId = () => randomUUID();
 
