@@ -64,6 +64,16 @@ React Native with Expo. The `android` and `ios` folders are generated from `app.
 
 `db.ts` creates and updates the tables on first use.
 
+## `ai`
+
+A Python program that finds the walls in test recordings. It takes waiting recordings from the server and sends results back, so the same program runs on Colab, Kaggle, an own PC, Modal, Runpod or Hugging Face. A small copy without a GPU runs beside the server for Gemini. See [ai/README.md](../ai/README.md).
+
+- Only accounts in `ADMIN_EMAILS` can open the AI settings page.
+- Keys for outside services are encrypted in the database and never sent back to the browser.
+- Outside services get a wake-up call only. They fetch recordings with the worker key.
+- The Gemini key goes only to the helper beside the server.
+- Test recordings are deleted after 30 days.
+
 ## Security
 
 - Passwords are hashed with scrypt and a random salt.

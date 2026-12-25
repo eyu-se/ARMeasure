@@ -1,0 +1,37 @@
+name: AI models
+
+# Installs both AI models the way Colab does, downloads them and runs them on an invented room, without a GPU.
+# The invented pictures are plain colours, so this shows that the models run, not how accurate they are.
+on:
+  push:
+    branches: ['stage-*']
+    paths: ['ai/**', '.github/workflows/ai.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [da3, mapanything]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Make room on the disk
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - name: Install
+        working-directory: ai
+        run: |
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -r requirements.txt
+          sh install-models.sh
+      - name: Run
+        working-directory: ai
+        run: PYTHONPATH=.:tests python tests/real_models.py ${{ matrix.model }}

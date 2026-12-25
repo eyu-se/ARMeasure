@@ -34,10 +34,21 @@ jobs:
         working-directory: web
         env:
           DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+      - name: Test the room mapping program
+        working-directory: ai
+        run: |
+          pip install -q -r requirements.txt
+          PYTHONPATH=.:tests python3 -m unittest tests/test_roommap.py
       - name: Build and start the containers
         run: |
-          export POSTGRES_PASSWORD=ci-only
+          export POSTGRES_PASSWORD=ci-only COMPOSE_PROFILES=ai AI_WORKER_KEY=ci-only-ci-only-ci-only
           docker compose up --build --detach --wait --wait-timeout 180
           docker compose exec -T web wget -qO- http://127.0.0.1:3000/api/health
+          # The helper must have reached the server with its key.
+          for i in 1 2 3 4 5 6; do
+            sleep 5
+            docker compose exec -T db psql -U armeasure -tc 'select workers from ai_settings' | grep -q server && exit 0
+          done
+          echo "::error::The AI helper did not reach the server"; exit 1
       - if: failure()
-        run: POSTGRES_PASSWORD=ci-only docker compose logs --tail 80
+        run: POSTGRES_PASSWORD=ci-only COMPOSE_PROFILES=ai docker compose logs --tail 80

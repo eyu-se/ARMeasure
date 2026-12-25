@@ -45,3 +45,5 @@ mobile/android/
 mobile/ios/
 .next/
 .env
+__pycache__/
+worker.env

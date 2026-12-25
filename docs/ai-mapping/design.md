@@ -88,7 +88,7 @@ If full scanning isn't accurate enough, number 5 alone would still improve the c
 | Scan screen and picture selection | `mobile` |
 | Scan upload, job list and results | `web` API and database |
 | AI worker in Python, started only when there is work | New `ai` folder, on a rented GPU server |
-| Wall fitting and confidence | `shared`, so it can be tested without AI |
+| Wall fitting and confidence | `ai/roommap/fit.py` for the test. In `shared` later, if the feature is built |
 | Review screen | `mobile` |
 
 The main server doesn't need a GPU.

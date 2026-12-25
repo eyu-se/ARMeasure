@@ -9,6 +9,12 @@ services:
       APP_URL: ${APP_URL:-}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
+      # AI room mapping. Who may open the admin page, separated by commas. Create these accounts first, then add them here.
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      # Encrypts the keys entered on the admin page. At least 32 random characters. If it changes, the keys have to be entered again.
+      SETTINGS_KEY: ${SETTINGS_KEY:-}
+      # Shared with the helper below. At least 20 random characters.
+      AI_WORKER_KEY: ${AI_WORKER_KEY:-}
     expose: ["3000"]
     depends_on:
       db: { condition: service_healthy }
@@ -31,5 +37,17 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+  # Runs "This server, without AI" and Gemini. Started only with COMPOSE_PROFILES=ai
+  ai:
+    build: { context: ./ai, target: helper }
+    profiles: ["ai"]
+    restart: unless-stopped
+    environment:
+      SERVER_URL: http://web:3000
+      WORKER_KEY: ${AI_WORKER_KEY:-}
+      SERVICE: server,gemini
+      METHODS: depth,gemini
+    depends_on:
+      web: { condition: service_healthy }
 volumes:
   db:

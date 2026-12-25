@@ -8,6 +8,7 @@ The spec, decisions, architecture and status are in [`docs`](docs/README.md).
 
 | Folder | What it is |
 | --- | --- |
+| `ai` | Test program for mapping rooms with AI, with a Colab notebook. Setup is in [`ai/README.md`](ai/README.md) |
 | `docs` | Spec, decisions, architecture, data and API, status |
 | `shared` | Measuring maths, the room model, drawings and sync rules, used by everything else |
 | `mobile` | Android and iPhone app (React Native, Expo, ViroReact). `modules/room-scan` is the iPhone Pro scanner (RoomPlan) |

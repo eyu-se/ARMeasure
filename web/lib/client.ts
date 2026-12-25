@@ -10,8 +10,8 @@ export async function api<T>(path: string, method = 'GET', data?: unknown): Prom
   return out as T;
 }
 
-type State = { items: Map<string, LocalItem>; email: string | null; status: 'loading' | 'signed-out' | 'ready'; saving: boolean; error: string | null };
-let state: State = { items: new Map(), email: null, status: 'loading', saving: false, error: null };
+type State = { items: Map<string, LocalItem>; email: string | null; admin: boolean; status: 'loading' | 'signed-out' | 'ready'; saving: boolean; error: string | null };
+let state: State = { items: new Map(), email: null, admin: false, status: 'loading', saving: false, error: null };
 const start = state;
 let cursor = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -46,8 +46,8 @@ const later = () => { clearTimeout(timer); timer = setTimeout(async () => { awai
 
 export async function open() {
   try {
-    const { email } = await api<{ email: string }>('me');
-    set({ email });
+    const { email, admin } = await api<{ email: string; admin: boolean }>('me');
+    set({ email, admin });
     await syncNow();
   } catch (e) {
     if ((e as { status?: number }).status === 401) set({ status: 'signed-out' });
@@ -55,7 +55,7 @@ export async function open() {
   }
 }
 /** Forget everything held in the page, so the next person to sign in never sees it. */
-export function clear() { clearTimeout(timer); cursor = 0; set({ items: new Map(), email: null, status: 'signed-out', error: null }); }
+export function clear() { clearTimeout(timer); cursor = 0; set({ items: new Map(), email: null, admin: false, status: 'signed-out', error: null }); }
 
 export function create<K extends Kind>(kind: K, doc: Docs[K]): string {
   const id = crypto.randomUUID();

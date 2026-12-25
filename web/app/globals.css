@@ -34,3 +34,19 @@ label { display: grid; gap: 4px; font-size: 14px; font-weight: 600; }
 .handle { fill: #fff; stroke: var(--accent); stroke-width: 3; cursor: grab; touch-action: none; }
 @media (max-width: 860px) { .editor { grid-template-columns: minmax(0, 1fr); } .side { border-left: 0; border-top: 1px solid var(--line); } .sheet { height: 60vh; } }
 .photos { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; } .photos img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+h3 { font-size: 16px; margin: 0; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.choices { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--edge); border-radius: 6px; padding: 12px; cursor: pointer; font-weight: 400; font-size: 16px; } .choice:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.choice input, .tick input { width: 20px; min-height: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--ink); } .choice > span { display: grid; gap: 2px; }
+.tag { color: var(--accent); font-weight: 600; }
+.tick { display: flex; gap: 10px; align-items: flex-start; font-size: 16px; font-weight: 400; }
+.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.hint { font-weight: 400; color: var(--muted); }
+code { font-size: 14px; overflow-wrap: anywhere; background: var(--ground); padding: 2px 6px; border-radius: 4px; }
+.item details { margin: 10px 0; } .item summary { cursor: pointer; padding: 6px 0; }
+.inline { min-width: 220px; }
+.outcome { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 16px; padding: 10px 0; align-items: start; } .scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; } th, td { text-align: left; padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; } thead th, .outcome th, .outcome td { white-space: nowrap; }
+input[type=file] { padding: 9px 12px; height: auto; }
+@media (max-width: 620px) { .outcome { grid-template-columns: minmax(0, 1fr); } }

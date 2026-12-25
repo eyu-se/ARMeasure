@@ -49,6 +49,45 @@ create table if not exists confirms (
   user_id uuid not null references users on delete cascade,
   expires_at timestamptz not null
 );
+-- AI room mapping. One row holds the settings; keys are encrypted.
+create table if not exists ai_settings (
+  one boolean primary key default true check (one),
+  service text not null default 'colab',
+  method text not null default 'da3',
+  config jsonb not null default '{}',
+  secrets jsonb not null default '{}',
+  agreed jsonb not null default '{}',
+  worker_hash bytea,
+  workers jsonb not null default '{}'
+);
+create table if not exists ai_recordings (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users on delete cascade,
+  name text not null,
+  size bigint not null,
+  ready boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create table if not exists ai_parts (
+  recording_id uuid not null references ai_recordings on delete cascade,
+  n int not null,
+  data bytea not null,
+  primary key (recording_id, n)
+);
+create table if not exists ai_runs (
+  id uuid primary key default gen_random_uuid(),
+  recording_id uuid not null references ai_recordings on delete cascade,
+  service text not null,
+  method text not null,
+  state text not null default 'waiting',
+  tries int not null default 0,
+  claimed_at timestamptz,
+  created_at timestamptz not null default now(),
+  finished_at timestamptz,
+  note text,
+  result jsonb
+);
+create index if not exists ai_runs_state on ai_runs (state, service);
 create table if not exists attempts (key text not null, at timestamptz not null default now());
 create index if not exists attempts_key on attempts (key, at);
 `;

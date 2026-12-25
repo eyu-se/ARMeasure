@@ -36,7 +36,7 @@ These are starting points. Stage A will show which ones matter.
 ## For the measuring code
 
 - The AI gives positions in pictures. Lengths come from the phone's tracking and our geometry.
-- Keep the wall fitting in `shared`, with tests that need no AI or GPU.
+- Keep the wall fitting apart from the AI models, with tests that need no AI or GPU.
 - Return nothing instead of a room that doesn't make sense: crossing walls, under 1 m² of floor, or a ceiling lower than 1.8 m or higher than 6 m.
 - Don't force corners to 90 degrees. Many real rooms aren't square.
 - Keep the original scan result with the room, as `capture` does for tapped points.

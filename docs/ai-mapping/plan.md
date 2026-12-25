@@ -8,12 +8,12 @@ No product work yet. This stage answers the main question cheaply.
 
 1. Add an **AI test** screen to each room that saves pictures, positions and depth. *Built.*
 2. Map 10 real rooms by setting points, record each one twice, and measure every wall with a tape.
-3. Run the candidate methods on the recordings:
+3. Run the candidate methods on the recordings, with the notebook or the AI settings page (*built*):
    - A: ARCore depth only, no AI
-   - B: AI floor line plus geometry
+   - B: AI floor line plus geometry, with Gemini marking the line
    - C: MapAnything (Apache version) with the phone's positions
    - D: Depth Anything 3 Base with the phone's positions
-   - E: B combined with C or D
+   - E: B combined with C or D (*later, if needed*)
 4. Compare them with the tape and with setting points by hand.
 
 **The 10 rooms:** 3 easy, 4 furnished, 1 with plain white walls, 1 in poor light, 1 that isn't a rectangle. The phone is a Galaxy Note 20 Ultra, which [Google lists](https://developers.google.com/ar/devices) as supporting ARCore depth. A second, cheaper phone would show how the result carries over.
@@ -75,5 +75,5 @@ The app is free, so accounts need a limit, for example 20 AI scans a month. The 
 - [x] Test phone: Galaxy Note 20 Ultra
 - [x] The product owner records and tapes about 10 rooms
 - [ ] Is it fine that the first version needs internet?
-- [ ] Where to run the test: Colab, or an own PC with an NVIDIA card?
+- [x] Where to run the test: Colab first. The admin page lets the administrator choose another service
 - [ ] Monthly budget for GPU servers

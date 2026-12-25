@@ -10,18 +10,22 @@ Checked on 25 December 2026. Prices and free limits change often, so check again
 
 We didn't find a ready-made, pay-per-use service for the models we want (MapAnything and Depth Anything 3). They are free to download, so what we pay for is a graphics card (GPU) for a few minutes per room.
 
+## Choosing one
+
+The web app has an **AI settings** page for administrators, where you choose the service and fill in what it needs. Setup steps are in [ai/README.md](../../ai/README.md). All the options below are there, including Kaggle and Gemini's free tier, which the product owner asked for. Those two need a tick box first, because of their terms.
+
 ## Options
 
 | Option | Free amount | Card needed | Good for | Problem |
 | --- | --- | --- | --- | --- |
 | **Phone only** (ARCore depth) | Unlimited | No | The final app, if accurate enough | Accuracy unknown until tested |
 | **Own PC with NVIDIA GPU** | Unlimited | No | Tests, small use | Must stay on and online; power and internet cuts stop it |
-| **[Google Colab](https://research.google.com/colaboratory/faq.html)** | Free GPU, limits not published | No | Tests | Not a server for an app; sessions end |
+| **[Google Colab](https://research.google.com/colaboratory/faq.html)** | Free GPU, limits not published | No | Tests | Google restricts background workers and web services on it, so you press Run for each batch |
 | **[Modal](https://modal.com/pricing)** | $30 a month | Yes, for the full amount | Tests and first users | Card payment from Ethiopia |
 | **[Hugging Face ZeroGPU](https://klymentiev.com/blog/huggingface-inference-api)** | 5 minutes a day; 40 with the $9 plan | Not for the free amount | A quick demo | Too little for an app |
 | **[Runpod](https://gpurentalprices.com/serverless)** | None; about $0.70 to $1.10 an hour, paid by the second | Yes | Backup for Modal | Card payment |
-| **[Kaggle](https://agentdeals.dev/vendor/kaggle)** | About 30 hours a week | No | Nothing here | Its terms are reported to allow only non-commercial use |
-| **[Gemini API](https://aistudio.google.com/docs/pricing), free tier** | Limited requests | No | Not for room pictures | Google uses free-tier content to improve its products |
+| **[Kaggle](https://agentdeals.dev/vendor/kaggle)** | About 30 hours a week | No | Tests, if its terms allow your use | They are reported to allow only non-commercial use. We could not read the terms page itself |
+| **[Gemini API](https://aistudio.google.com/docs/pricing), free tier** | Limited requests | No | Test rooms with nothing personal in view | Google may use the pictures, and people may see them. [Its terms](https://ai.google.dev/gemini-api/terms) say not to send personal information, and allow only the paid tier for apps with users in the EEA, Switzerland or the UK |
 
 A chat model such as Gemini can name doors and windows, but it can't measure. OWLv2, which is free, can run beside our main model and does that job.
 

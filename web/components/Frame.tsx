@@ -37,6 +37,7 @@ export function Frame({ children }: { children: ReactNode }) {
         <Link className="home" href="/">Measurements</Link>
         <div className="row small">
           <span role="status" className="muted">{s.saving ? 'Saving…' : unsaved ? 'Not saved yet' : 'All changes saved'}</span>
+          {s.admin && <Link href="/admin">AI settings</Link>}
           <Link href="/account">{s.email ?? 'Account'}</Link>
           <button className="quiet" onClick={signOut}>Sign out</button>
         </div>
