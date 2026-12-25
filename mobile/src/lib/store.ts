@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { applyReply, edited, fresh, outgoing, resolve, type Docs, type Kind, type LocalItem, type SyncReply } from '../../../shared/src/index.ts';
-import { getMeta, getToken, loadItems, newId, saveItems, setMeta, setToken, wipe } from './native';
+import { getMeta, getToken, keepPhoto, loadItems, localPhoto, newId, photoSent, saveItems, setMeta, setToken, unsentPhotos, uploadPhoto, wipe } from './native';
 
 export type SyncStatus = 'signed-out' | 'syncing' | 'synced' | 'waiting' | 'error';
 type State = { items: Map<string, LocalItem>; email: string | null; server: string; status: SyncStatus; message: string | null };
@@ -55,8 +55,32 @@ async function run() {
     cursor = reply.cursor;
     setMeta('cursor', String(cursor));
     if (reply.rejected.length) throw new ServerError('The server refused one item. The rest are synced.', 422);
-    if (!reply.more && !outgoing([...state.items.values()]).length) return;
+    if (!reply.more && !outgoing([...state.items.values()]).length) break;
   }
+  await sendPhotos();
+}
+
+async function sendPhotos() {
+  let failed: ServerError | null = null; // one bad photo must not hold up the rest
+  for (const id of unsentPhotos()) {
+    const used = [...state.items.values()].some((i) => !i.deleted && [i.doc, i.theirs?.doc].some((d) => d && 'photos' in d && d.photos?.includes(id)));
+    if (!used || !localPhoto(id)) { photoSent(id); continue; } // removed again before it was ever sent
+    const r = await uploadPhoto(id, `${state.server}/api/photos/${id}`, { authorization: `Bearer ${token}`, 'x-client': 'mobile', 'content-type': 'image/jpeg' });
+    if (r.status >= 200 && r.status < 300) { photoSent(id); set({}); continue; }
+    let message = 'A photo could not be uploaded.';
+    try { message = JSON.parse(r.body).error ?? message; } catch { /* keep the plain message */ }
+    failed = new ServerError(message, r.status);
+    if (r.status === 401) break;
+  }
+  if (failed) throw failed;
+}
+
+/** Keeps a picture on the phone and returns its id. It is uploaded with the next sync. */
+export const storePhoto = (uri: string) => keepPhoto(uri);
+/** The phone's own copy if there is one, otherwise the server's. */
+export function photoSource(id: string): { uri: string; headers?: Record<string, string> } | null {
+  const uri = localPhoto(id);
+  return uri ? { uri } : token ? { uri: `${state.server}/api/photos/${id}`, headers: { authorization: `Bearer ${token}` } } : null;
 }
 
 export function syncNow(): Promise<void> {
@@ -84,25 +108,28 @@ export function cleanServer(text: string): string | null {
   return /^https:\/\/[^\s/@?#]+(:\d+)?$/i.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(url) ? url : null;
 }
 
-export async function signIn(action: 'login' | 'signup', server: string, email: string, password: string) {
+/** Returns false when a new account must first be confirmed by email. */
+export async function signIn(action: 'login' | 'signup', server: string, email: string, password: string): Promise<boolean> {
   const url = cleanServer(server);
   if (!url) throw new Error('Enter the server address, such as https://measure.example.com.');
   const owner = getMeta('owner'), wanted = email.trim().toLowerCase();
   if (owner && owner !== wanted) throw new Error(`This phone still holds projects from ${owner}. Sign in with that account, or clear this phone first.`);
   if (owner && url !== state.server) throw new Error(`Projects on this phone belong to ${state.server}. Use that address, or clear this phone first.`);
   set({ server: url });
-  let r: { email: string; token: string };
+  let r: { email: string; token?: string; confirm?: boolean };
   try { r = await call(`auth/${action}`, 'POST', { email, password }); }
   catch (e) { throw e instanceof ServerError ? e : new Error('The server could not be reached. Check the address and your connection.'); }
   setMeta('server', url);
+  if (r.confirm || !r.token) return false;
   setMeta('owner', r.email);
   token = r.token;
   await setToken(token);
   set({ email: r.email, message: null });
   await syncNow();
+  return true;
 }
 
-export const unsent = (s: State) => [...s.items.values()].filter((i) => i.dirty).length;
+export const unsent = (s: State) => [...s.items.values()].filter((i) => i.dirty).length + unsentPhotos().length;
 export const holdsData = () => getMeta('owner') !== null;
 
 /** Ends the session and removes this account's projects from the phone. */

@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { Alert } from 'react-native';
-import { Body, Button, Card, Field, H2, Page } from '../components/ui';
-import { clearPhone, deleteAccount, holdsData, signIn, syncNow, unsent, useStore } from '../lib/store';
+import { Alert, Linking } from 'react-native';
+import { Body, Button, Card, Field, H2, Notice, Page } from '../components/ui';
+import { cleanServer, clearPhone, deleteAccount, holdsData, signIn, syncNow, unsent, useStore } from '../lib/store';
 
 export default function Account() {
   const s = useStore(), waiting = unsent(s);
   const [server, setServer] = useState(s.server), [email, setEmail] = useState(''), [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [sentTo, setSentTo] = useState<string | null>(null);
   const run = async (work: () => Promise<void>) => {
     setBusy(true); setError(null);
     try { await work(); setPassword(''); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
@@ -37,13 +37,15 @@ export default function Account() {
     <Page>
       <Body>Sign in to back up your projects and open them in the web app. You can keep measuring without an account.</Body>
       {s.message && <Body bad>{s.message}</Body>}
+      {sentTo && <Notice><H2>Check your email</H2><Body>{`We sent a link to ${sentTo}. Open it, enter your password there, then come back and sign in.`}</Body></Notice>}
       <Card>
         <Field label="Server address" value={server} onChangeText={setServer} placeholder="https://measure.example.com" autoCapitalize="none" autoCorrect={false} keyboardType="url" />
         <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" keyboardType="email-address" />
         <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" />
         {error && <Body bad>{error}</Body>}
-        <Button title="Sign in" kind="primary" disabled={busy || !email || !password} onPress={() => void run(() => signIn('login', server, email, password))} />
-        <Button title="Create account" disabled={busy || !email || !password} onPress={() => void run(() => signIn('signup', server, email, password))} />
+        <Button title="Sign in" kind="primary" disabled={busy || !email || !password} onPress={() => void run(async () => { await signIn('login', server, email, password); setSentTo(null); })} />
+        <Button title="Create account" disabled={busy || !email || !password} onPress={() => void run(async () => { if (!(await signIn('signup', server, email, password))) setSentTo(email.trim()); })} />
+        <Button title="Forgot password" kind="link" onPress={() => { const url = cleanServer(server); if (url) void Linking.openURL(`${url}/forgot`); else setError('Enter the server address first.'); }} />
         <Body muted>New passwords need at least 10 characters.</Body>
       </Card>
       {holdsData() && <Button title="Clear this phone" onPress={clear} />}

@@ -5,6 +5,10 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://armeasure:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/armeasure
+      # Needed for password reset and for confirming email addresses. APP_URL is the public address, such as https://measure.example.com
+      APP_URL: ${APP_URL:-}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     expose: ["3000"]
     depends_on:
       db: { condition: service_healthy }

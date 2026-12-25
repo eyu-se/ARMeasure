@@ -7,7 +7,12 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.bmtechnology.measurements",
+      "infoPlist": {
+        "NSCameraUsageDescription": "The camera is used to measure rooms and to take photos you add. Measuring video stays on this device.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -47,6 +52,14 @@
         "expo-secure-store",
         {
           "configureAndroidBackup": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "The camera is used to measure rooms and to take photos you add. Measuring video stays on this device.",
+          "photosPermission": "Photos you choose are added to your rooms and measurements.",
+          "microphonePermission": false
         }
       ]
     ],

@@ -4,7 +4,7 @@ import {
   ViroTrackingStateConstants, type ViroCameraARHitTest, type ViroCameraTransform,
 } from '@reactvision/react-viro';
 import { StyleSheet } from 'react-native';
-import { average, dist, dist3, floorPoint, floorSensitivity, median, wallPoint, yOnVertical, type P2, type V3 } from '../../../shared/src/index.ts';
+import { alongWall, arcOf, average, curvedWallPoint, dist3, floorPoint, floorSensitivity, median, overheadPoint, wallPoint, yOnVertical, type P2, type V3 } from '../../../shared/src/index.ts';
 
 /** What the cursor should land on. */
 export type Aim =
@@ -13,7 +13,9 @@ export type Aim =
   /** The floor, or a level surface `up` metres above it. */
   | { on: 'floor'; up?: number }
   | { on: 'vertical'; base: P2 }
-  | { on: 'walls'; walls: { index: number; a: P2; b: P2 }[]; height: number }
+  /** A level plane `up` metres above the floor, seen from below. */
+  | { on: 'overhead'; up: number }
+  | { on: 'walls'; walls: { index: number; a: P2; b: P2; bulge: number }[]; height: number }
   /** Whatever surface ARCore finds under the middle of the screen. */
   | { on: 'surface' };
 
@@ -116,6 +118,10 @@ class ArSession {
       const y = floorY + (aim.up ?? 0), p = floorPoint(pos, fwd, y);
       return p && { at: [p[0], y, p[1]] };
     }
+    if (aim.on === 'overhead') {
+      const y = floorY + aim.up, p = overheadPoint(pos, fwd, y);
+      return p && { at: [p[0], y, p[1]] };
+    }
     if (aim.on === 'vertical') {
       const y = yOnVertical(pos, fwd, aim.base);
       return y === null ? null : { at: [aim.base[0], Math.min(Math.max(y, floorY), floorY + 8), aim.base[1]] };
@@ -123,10 +129,10 @@ class ArSession {
     if (aim.on === 'walls') {
       let best: { t: number; spot: Spot } | null = null;
       for (const w of aim.walls) {
-        const hit = wallPoint(pos, fwd, floorY, w.a, w.b), l = dist(w.a, w.b);
+        const hit = w.bulge ? curvedWallPoint(pos, fwd, floorY, w.a, w.b, w.bulge) : wallPoint(pos, fwd, floorY, w.a, w.b), l = arcOf(w.a, w.b, w.bulge).length;
         if (!hit || hit.along < -0.1 || hit.along > l + 0.1 || hit.up < -0.1 || hit.up > aim.height + 0.1 || (best && best.t <= hit.t)) continue;
-        const along = Math.min(Math.max(hit.along, 0), l), up = Math.min(Math.max(hit.up, 0), aim.height), k = along / l;
-        best = { t: hit.t, spot: { at: [w.a[0] + (w.b[0] - w.a[0]) * k, floorY + up, w.a[1] + (w.b[1] - w.a[1]) * k], wall: { index: w.index, along, up } } };
+        const along = Math.min(Math.max(hit.along, 0), l), up = Math.min(Math.max(hit.up, 0), aim.height), { p } = alongWall(w.a, w.b, w.bulge, along);
+        best = { t: hit.t, spot: { at: [p[0], floorY + up, p[1]], wall: { index: w.index, along, up } } };
       }
       return best?.spot ?? null;
     }

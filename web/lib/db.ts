@@ -25,6 +25,30 @@ create table if not exists items (
   primary key (user_id, id)
 );
 create index if not exists items_rev on items (user_id, rev);
+create table if not exists resets (
+  token_hash bytea primary key,
+  user_id uuid not null references users on delete cascade,
+  expires_at timestamptz not null
+);
+create table if not exists photos (
+  user_id uuid not null references users on delete cascade,
+  id text not null,
+  jpeg bytea not null,
+  -- When nothing pointed at it any more. Kept a week, in case that is undone.
+  loose_since timestamptz default now(),
+  primary key (user_id, id)
+);
+-- Accounts from before email confirmation existed count as confirmed.
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'users' and column_name = 'confirmed') then
+    alter table users add column confirmed boolean not null default true;
+  end if;
+end $$;
+create table if not exists confirms (
+  token_hash bytea primary key,
+  user_id uuid not null references users on delete cascade,
+  expires_at timestamptz not null
+);
 create table if not exists attempts (key text not null, at timestamptz not null default now());
 create index if not exists attempts_key on attempts (key, at);
 `;
