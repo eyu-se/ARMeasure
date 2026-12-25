@@ -4,6 +4,9 @@ import * as G from '../src/geometry.ts';
 import * as M from '../src/model.ts';
 import * as D from '../src/drawing.ts';
 import * as S from '../src/sync.ts';
+import * as C from '../src/ceiling.ts';
+import * as X from '../src/exports.ts';
+import { writeFileSync } from 'node:fs';
 import type { P2, V3 } from '../src/geometry.ts';
 
 const near = (a: number, b: number, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -135,10 +138,92 @@ test('typed lengths', () => {
   for (const bad of ['', '-2', '425', '4.2.5', '4m', '1e1']) assert.equal(M.parseLength(bad, 'm'), null, bad);
 });
 
-test('3D panels cover the net wall area', () => {
-  const v = M.show(living({ niches: [{ ...living().niches[0], sill: 0.5, height: 1.5 }] }));
-  const upright = M.panels(v).filter((p) => p[0][1] !== p[2][1]).reduce((s, p) => s + G.dist3(p[0], p[1]) * G.dist3(p[1], p[2]), 0);
-  near(upright, M.totals(v).wallsNet, 0.01);
+const triArea = (t: M.Triangle) => G.len3(G.cross3(G.sub3(t[1], t[0]), G.sub3(t[2], t[0]))) / 2;
+const partArea = (v: M.Shown, name: string) => M.solids(v).find((p) => p.name === name)!.triangles.reduce((s, t) => s + triArea(t), 0);
+
+/** Every stage 2 shape in one room: sloped ceiling with a ridge, an arch, an arched window, a beam. */
+export const full = (over: Partial<M.Room> = {}): M.Room => living({
+  openings: [...living().openings, { id: 'a', kind: 'arch', wall: 3, offset: 1.2, width: 1.6, height: 2.3, sill: 0, rise: 0.5 }],
+  niches: [{ ...living().niches[0], sill: 0.5, height: 1.5 }],
+  columns: [{ id: 'c', x: 1.2, z: 3, w: 0.3, d: 0.4, angle: 0.3 }],
+  beams: [{ id: 'b', x: 2.6, z: 1.4, w: 5.2, d: 0.25, drop: 0.35, angle: 0 }],
+  ceiling: { heights: [2.5, 2.5, 2.7, 2.8, 2.8], spots: [{ id: 's', x: 2.5, z: 2.2, h: 3.1 }, { id: 'e', x: 0.03, z: 2, h: 3 }] }, ...over,
+});
+
+test('the 3D shell covers the net wall area and the floor', () => {
+  for (const r of [living({ niches: [{ ...living().niches[0], sill: 0.5, height: 1.5 }] }), full()]) {
+    const v = M.show(r), t = M.totals(v);
+    near(partArea(v, 'Walls'), t.wallsNet, 0.03);
+    near(partArea(v, 'Floor'), Math.abs(G.signedArea(v.corners, v.bulges)) + 1.4 * 0.4, 0.01);
+  }
+});
+
+test('arches: areas, shape and fitting', () => {
+  const half = { offset: 0, width: 2, height: 3, sill: 0, rise: 1 };
+  near(C.openingArea(half), 4 + Math.PI / 2);
+  near(C.openingArea({ ...half, rise: 1.5 }), 3 + (Math.PI * 1.5) / 2);
+  near(C.openingArea({ ...half, rise: 0 }), 6);
+  near(C.topAt(half, 0), 2); near(C.topAt(half, 1), 3);
+  for (const rise of [0.2, 0.7, 0.9, 1.3]) {
+    const f = C.fitArch(1.6, [0.1, 0.5, 0.8, 1.3].map((x): P2 => [x, 2 + C.archShape(x, 1.6, rise)]))!;
+    near(f.rise, rise, 1e-3); near(f.spring, 2, 1e-3); assert.ok(f.miss < 1e-3);
+  }
+  assert.equal(C.fitArch(1.6, [[0.7, 2], [0.8, 2.1], [0.9, 2]]), null, 'only middle points');
+  assert.ok(C.fitArch(1.6, [[0.1, 2.6], [0.8, 2], [1.5, 2.6]])!.miss > 0.2, 'upside down is reported');
+});
+
+test('a single slope: volume, wall areas and angle', () => {
+  const box = living({ corners: [[0, 0], [6, 0], [6, 4], [0, 4]], bulges: [0, 0, 0, 0], openings: [], niches: [], ceiling: { heights: [2, 2, 3, 3], spots: [] } });
+  const v = M.show(box), t = M.totals(v);
+  near(t.volume, 60); near(t.wallsNet, 12 + 18 + 2 * 10); near(t.low, 2); near(t.high, 3);
+  near(M.ceilingSlope(v)!, Math.atan(0.25)); near(M.heightAt(v, [1, 1]), 2.25);
+  near(partArea(v, 'Ceiling'), 24 / Math.cos(Math.atan(0.25)));
+});
+
+test('a gable: the ridge ends on two walls', () => {
+  const v = M.show(living({ corners: [[0, 0], [6, 0], [6, 4], [0, 4]], bulges: [0, 0, 0, 0], openings: [], niches: [],
+    ceiling: { heights: [2, 2, 2, 2], spots: [{ id: 'a', x: 5.98, z: 2, h: 3 }, { id: 'b', x: 0.01, z: 2, h: 3 }] } }));
+  const t = M.totals(v);
+  near(t.volume, 60, 1e-6); near(t.wallsNet, 2 * 12 + 2 * 10); near(M.heightAt(v, [3, 2]), 3); near(M.heightAt(v, [3, 1]), 2.5);
+  assert.equal(M.ceilingSlope(v), null);
+});
+
+test('uneven ceilings: every measured height is kept, in any shape of room', () => {
+  const L: P2[] = [[0, 0], [5.2, 0], [5.2, 2.5], [3.2, 2.5], [3.2, 4], [0, 4]];
+  for (const corners of [L, [...L].reverse()]) {
+    const spots = [[1, 1, 3.2], [2.5, 1.2, 2.9], [4, 1, 3.05], [1.5, 3, 2.6], [2.6, 2, 3]].map(([x, z, h], i) => ({ id: `${i}`, x, z, h }));
+    const v = M.show(living({ corners, bulges: L.map(() => 0), openings: [], niches: [], ceiling: { heights: L.map(() => 2.8), spots } }));
+    for (const s of spots) near(M.heightAt(v, [s.x, s.z]), s.h);
+    const plan = v.roof!.mesh.triangles.reduce((s, t) => { const [a, b, c] = t.map((i) => v.roof!.mesh.points[i]); return s + ((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])) / 2; }, 0);
+    near(plan, 17.8, 1e-9);
+    assert.deepEqual(M.problems(v), []);
+  }
+});
+
+test('the tape check scales the new shapes too', () => {
+  const v = M.show(M.setCheck(full(), 0, 5.2 * 1.02)), b = M.show(full());
+  near(v.openings[2].rise!, 0.51); near(v.beams[0].drop, 0.357); near(M.heightAt(v, [2.5 * 1.02, 2.2 * 1.02]), 3.1 * 1.02);
+  near(M.totals(v).volume, M.totals(b).volume * 1.02 ** 3, 0.001);
+});
+
+test('too-tall openings are found under a slope, and old rooms still load', () => {
+  const door = { id: 'x', kind: 'door' as const, wall: 0, offset: 4, width: 1, height: 2.6, sill: 0 };
+  assert.match(M.problems(M.show(full({ openings: [door], niches: [] }))).join(), /taller/);
+  const { beams, ceiling, ...old } = full();
+  assert.equal(M.invalid('room', old), null);
+  assert.deepEqual(M.show(old as M.Room).beams, []);
+  assert.equal(M.invalid('room', full()), null);
+  for (const bad of [{ beams: [{ id: 'b' }] }, { ceiling: { heights: [1], spots: [] } }, { ceiling: { heights: [2, 2, 2, 2, NaN], spots: [] } }, { openings: [{ ...full().openings[2], rise: 9 }] }, { openings: [{ ...door, kind: 'toString' }] }]) assert.ok(M.invalid('room', full(bad as Partial<M.Room>)));
+});
+
+test('DXF and GLB are written for checking by other tools', () => {
+  const dir = process.env.EXPORT_DIR;
+  for (const [name, r] of [['living', living()], ['full', full({ name: 'ቦሌ %%c "room"' })]] as const) {
+    const v = M.show(r), file = X.roomDxf(v, 'm'), dxf = Buffer.from(file).toString('latin1'), glb = X.roomGlb(v);
+    assert.match(dxf, /^0\r\nSECTION/); assert.ok(!/[\x80-\x9f]|NaN|undefined|Infinity/.test(dxf));
+    assert.equal(new DataView(glb.buffer).getUint32(8, true), glb.length);
+    if (dir) { writeFileSync(`${dir}/${name}.dxf`, file); writeFileSync(`${dir}/${name}.glb`, glb); }
+  }
 });
 
 test('drawings stay inside their reported box and carry every length', () => {

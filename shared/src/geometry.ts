@@ -26,6 +26,11 @@ export function floorPoint(pos: V3, fwd: V3, floorY: number): P2 | null {
   return dist(p, [pos[0], pos[2]]) > MAX_REACH ? null : p;
 }
 
+/** Where the line of sight meets a level plane above the phone, such as the underside of a beam. */
+export function overheadPoint(pos: V3, fwd: V3, y: number): P2 | null {
+  return floorPoint([pos[0], -pos[1], pos[2]], [fwd[0], -fwd[1], fwd[2]], -y);
+}
+
 /** Height (world y) where the line of sight passes a vertical line standing on `base`. */
 export function yOnVertical(pos: V3, fwd: V3, base: P2): number | null {
   const h2 = fwd[0] ** 2 + fwd[2] ** 2;

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto';
-import { query } from './db.ts';
+import { query, transaction } from './db.ts';
 import { HttpError } from './http.ts';
+import { appUrl, sendMail } from './mail.ts';
 
 const COOKIE = 'session';
 const DAYS = 60;
@@ -68,9 +69,48 @@ function credentials(b: Record<string, unknown>) {
   return { email, password };
 }
 
+function strong(password: string) {
+  if (password.length < 10) throw new HttpError(400, 'Use at least 10 characters for the password.');
+}
+
+/** Emails a reset link. The answer is the same whether or not the account exists. */
+export async function forgot(req: Request, b: Record<string, unknown>): Promise<Response> {
+  const { email } = credentials({ email: b.email, password: '' });
+  const site = appUrl();
+  await limit(`forgot-ip:${address(req)}`, 20);
+  await limit(`forgot:${email}`, 3);
+  const [user] = await query<{ id: string }>('select id from users where email = $1', [email]);
+  if (user) {
+    const token = randomBytes(32).toString('base64url');
+    await query('delete from resets where user_id = $1 or expires_at < now()', [user.id]);
+    await query(`insert into resets values ($1, $2, now() + interval '1 hour')`, [sha(token), user.id]);
+    // Not waited for, so the time taken doesn't show that the account exists. After "#", so it stays out of server logs.
+    void sendMail(email, 'Reset your Measurements password', `Open this link to choose a new password. It works once, for one hour.\n\n${site}/reset#${token}\n\nIf you didn't ask for this, you can ignore this email. Your password has not changed.\n`)
+      .catch((e: Error) => console.error('reset email failed:', e.message));
+  }
+  return Response.json({ ok: true });
+}
+
+/** Sets the new password and signs out every device. */
+export async function reset(req: Request, b: Record<string, unknown>): Promise<Response> {
+  const token = typeof b.token === 'string' ? b.token.slice(0, 100) : '', password = typeof b.password === 'string' ? b.password : '';
+  if (password.length > 200) throw new HttpError(400, 'Use at most 200 characters for the password.');
+  strong(password);
+  await limit(`reset:${address(req)}`, 20);
+  const hash = await hashPassword(password);
+  await transaction(async (c) => {
+    const { rows: [r] } = await c.query<{ user_id: string }>('delete from resets where token_hash = $1 and expires_at > now() returning user_id', [sha(token)]);
+    if (!r) throw new HttpError(400, 'This link has expired or was already used. Ask for a new one.');
+    await c.query('update users set password = $2 where id = $1', [r.user_id, hash]);
+    await c.query('delete from sessions where user_id = $1', [r.user_id]);
+    await c.query('delete from resets where user_id = $1', [r.user_id]);
+  });
+  return Response.json({ ok: true });
+}
+
 export async function signUp(req: Request, b: Record<string, unknown>): Promise<Response> {
   const { email, password } = credentials(b);
-  if (password.length < 10) throw new HttpError(400, 'Use at least 10 characters for the password.');
+  strong(password);
   await limit(`signup:${address(req)}`, 30);
   const [user] = await query<{ id: string; email: string }>('insert into users (email, password) values ($1, $2) on conflict do nothing returning id, email', [email, await hashPassword(password)]);
   if (!user) throw new HttpError(409, 'There is already an account with this email. Sign in instead.');

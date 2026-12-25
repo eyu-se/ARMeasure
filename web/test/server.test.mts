@@ -1,7 +1,8 @@
 // Runs the real handlers against a real database: DATABASE_URL must point at an empty one.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { currentUser, deleteAccount, signIn, signOut, signUp } from '../lib/auth.ts';
+import { createServer } from 'node:net';
+import { currentUser, deleteAccount, forgot, reset, signIn, signOut, signUp } from '../lib/auth.ts';
 import { query } from '../lib/db.ts';
 import { body, handle } from '../lib/http.ts';
 import { sync } from '../lib/syncServer.ts';
@@ -98,6 +99,45 @@ test('long lists arrive in pages with nothing missing', async () => {
     ({ cursor, more } = r);
   }
   assert.equal(seen.size, 501);
+});
+
+test('password reset: one link, one use, every device signed out, nothing given away', async () => {
+  const off = await call(forgot, { email: 'a@x.com' });
+  assert.equal(off.status, 503, 'says so when email is not set up');
+  // A tiny mail server that keeps what it is sent.
+  const mails: string[] = [];
+  const smtp = createServer((s) => {
+    let data = false, text = '';
+    s.write('220 test\r\n');
+    s.on('data', (d) => {
+      for (const line of d.toString().split('\r\n').slice(0, -1)) {
+        if (data) { if (line === '.') { data = false; mails.push(text); text = ''; s.write('250 ok\r\n'); } else text += `${line}\n`; } else if (line === 'DATA') { data = true; s.write('354 go\r\n'); } else s.write(line.startsWith('QUIT') ? '221 bye\r\n' : '250 ok\r\n');
+      }
+    });
+    s.on('error', () => {});
+  });
+  await new Promise<void>((ok) => { smtp.listen(0, '127.0.0.1', ok); });
+  Object.assign(process.env, { SMTP_URL: `smtp://127.0.0.1:${(smtp.address() as { port: number }).port}`, MAIL_FROM: 'app@x.com', APP_URL: 'https://measure.test/' });
+  const known = await call(forgot, { email: 'A@x.com' }, { host: 'app.test' }), unknown = await call(forgot, { email: 'nobody@x.com' });
+  assert.deepEqual([known.status, known.data], [unknown.status, unknown.data]);
+  for (let i = 0; i < 50 && !mails.length; i++) await new Promise((ok) => { setTimeout(ok, 50); });
+  assert.equal(mails.length, 1);
+  const token = /https:\/\/measure\.test\/reset#([\w-]{43})/.exec(mails[0].replace(/=\n/g, ''))![1];
+  const [stored] = await query<{ h: string }>(`select encode(token_hash, 'escape') h from resets`);
+  assert.ok(!stored.h.includes(token));
+  assert.equal((await call(reset, { token, password: 'short' })).status, 400);
+  assert.equal((await call(reset, { token: 'x'.repeat(43), password: 'a brand new pass' })).status, 400);
+  assert.equal((await call(reset, { token, password: 'a brand new pass' })).status, 200);
+  assert.equal((await call(reset, { token, password: 'another new pass' })).status, 400, 'used twice');
+  assert.equal((await push(a, 0, [])).status, 401, 'old sessions end');
+  assert.equal((await call(signIn, { email: 'a@x.com', password: 'long enough pass' })).status, 401);
+  a = (await call(signIn, { email: 'a@x.com', password: 'a brand new pass' })).data.token;
+  await call(forgot, { email: 'a@x.com' });
+  await query(`update resets set expires_at = now() - interval '1 second'`);
+  for (let i = 0; i < 50 && mails.length < 2; i++) await new Promise((ok) => { setTimeout(ok, 50); });
+  const late = /reset#([\w-]{43})/.exec(mails[1].replace(/=\n/g, ''))![1];
+  assert.equal((await call(reset, { token: late, password: 'yet another pass' })).status, 400, 'expired');
+  smtp.close();
 });
 
 test('deleting an account needs the password and removes everything', async () => {

@@ -1,8 +1,8 @@
 # Measurements
 
-Measure rooms with an Android phone's camera and turn them into dimensioned floor plans. This is stage 1: Android and web.
+Measure rooms with an Android phone's camera and turn them into dimensioned floor plans. This is stage 2: Android and web, with arches, sloped and uneven ceilings, beams, and DXF and GLB export.
 
-**Not yet proven:** real-world accuracy. The stage 0 trial with a tape has not been run, and stage 1 was built assuming it passes. The camera has only been tested with simulated readings.
+**Accuracy:** the product owner tried stage 1 on a phone and was happy with the result. No tape figures have been recorded yet. The stage 2 shapes have only been tested with a simulated camera.
 
 | Folder | What it is |
 | --- | --- |
@@ -10,7 +10,7 @@ Measure rooms with an Android phone's camera and turn them into dimensioned floo
 | `mobile` | Android app (React Native, Expo, ViroReact) |
 | `web` | Web app and API (Next.js, PostgreSQL) |
 
-The stage 0 trial app is on the `main` branch until this branch is merged.
+The stage 0 trial app is commit `60d486c`.
 
 ## Phone app
 
@@ -20,9 +20,16 @@ Everything works without an account or internet. To sync, open **Account and syn
 
 ## Server
 
-The web app, API and database run from `docker-compose.yml`. It needs one setting, `POSTGRES_PASSWORD`, which should contain only letters and digits.
+The web app, API and database run from `docker-compose.yml`. 
 
-On Dokploy: create a **Compose** service from this repo and branch, set `POSTGRES_PASSWORD` under Environment, deploy, then add a domain for the `web` service on port 3000 with HTTPS on. The tables are created on first start. Set up backups for the `db` volume.
+| Setting | Needed for |
+| --- | --- |
+| `POSTGRES_PASSWORD` | Always. Use only letters and digits |
+| `APP_URL` | Password reset. The public address, such as `https://measure.example.com` |
+| `SMTP_URL` | Password reset. Such as `smtps://user:password@smtp.example.com:465` |
+| `MAIL_FROM` | Password reset. The sender's address |
+
+On Dokploy: create a **Compose** service from this repo and branch, add the settings under Environment, deploy, then add a domain for the `web` service on port 3000 with HTTPS on. The tables are created on first start. Set up backups for the `db` volume.
 
 To run it on your computer, with PostgreSQL running:
 
@@ -41,8 +48,7 @@ cd web && DATABASE_URL=postgres://… npm test    # deletes all accounts in that
 
 ## Not in this version
 
-- Password reset and email confirmation. Both need an email service.
-- Arches, sloped ceilings, beams, DXF and GLB (stage 2).
-- iPhone (stages 3 and 4).
-- Doors, windows and niches on curved walls.
+- iPhone (stages 3 and 4). A GitHub check compiles the app for iPhone, but it has never run on one.
+- Email confirmation when signing up.
+- Doors, windows, arches and niches on curved walls.
 - Photos attached to measurements.

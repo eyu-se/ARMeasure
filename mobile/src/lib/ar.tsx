@@ -4,7 +4,7 @@ import {
   ViroTrackingStateConstants, type ViroCameraARHitTest, type ViroCameraTransform,
 } from '@reactvision/react-viro';
 import { StyleSheet } from 'react-native';
-import { average, dist, dist3, floorPoint, floorSensitivity, median, wallPoint, yOnVertical, type P2, type V3 } from '../../../shared/src/index.ts';
+import { average, dist, dist3, floorPoint, floorSensitivity, median, overheadPoint, wallPoint, yOnVertical, type P2, type V3 } from '../../../shared/src/index.ts';
 
 /** What the cursor should land on. */
 export type Aim =
@@ -13,6 +13,8 @@ export type Aim =
   /** The floor, or a level surface `up` metres above it. */
   | { on: 'floor'; up?: number }
   | { on: 'vertical'; base: P2 }
+  /** A level plane `up` metres above the floor, seen from below. */
+  | { on: 'overhead'; up: number }
   | { on: 'walls'; walls: { index: number; a: P2; b: P2 }[]; height: number }
   /** Whatever surface ARCore finds under the middle of the screen. */
   | { on: 'surface' };
@@ -114,6 +116,10 @@ class ArSession {
     if (floorY === null) return null;
     if (aim.on === 'floor') {
       const y = floorY + (aim.up ?? 0), p = floorPoint(pos, fwd, y);
+      return p && { at: [p[0], y, p[1]] };
+    }
+    if (aim.on === 'overhead') {
+      const y = floorY + aim.up, p = overheadPoint(pos, fwd, y);
       return p && { at: [p[0], y, p[1]] };
     }
     if (aim.on === 'vertical') {

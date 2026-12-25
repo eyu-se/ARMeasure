@@ -25,6 +25,11 @@ create table if not exists items (
   primary key (user_id, id)
 );
 create index if not exists items_rev on items (user_id, rev);
+create table if not exists resets (
+  token_hash bytea primary key,
+  user_id uuid not null references users on delete cascade,
+  expires_at timestamptz not null
+);
 create table if not exists attempts (key text not null, at timestamptz not null default now());
 create index if not exists attempts_key on attempts (key, at);
 `;

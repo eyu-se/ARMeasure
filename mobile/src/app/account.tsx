@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Linking } from 'react-native';
 import { Body, Button, Card, Field, H2, Page } from '../components/ui';
-import { clearPhone, deleteAccount, holdsData, signIn, syncNow, unsent, useStore } from '../lib/store';
+import { cleanServer, clearPhone, deleteAccount, holdsData, signIn, syncNow, unsent, useStore } from '../lib/store';
 
 export default function Account() {
   const s = useStore(), waiting = unsent(s);
@@ -44,6 +44,7 @@ export default function Account() {
         {error && <Body bad>{error}</Body>}
         <Button title="Sign in" kind="primary" disabled={busy || !email || !password} onPress={() => void run(() => signIn('login', server, email, password))} />
         <Button title="Create account" disabled={busy || !email || !password} onPress={() => void run(() => signIn('signup', server, email, password))} />
+        <Button title="Forgot password" kind="link" onPress={() => { const url = cleanServer(server); if (url) void Linking.openURL(`${url}/forgot`); else setError('Enter the server address first.'); }} />
         <Body muted>New passwords need at least 10 characters.</Body>
       </Card>
       {holdsData() && <Button title="Clear this phone" onPress={clear} />}

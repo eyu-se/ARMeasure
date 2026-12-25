@@ -2,19 +2,21 @@ import { isARSupportedOnDevice, requestRequiredPermissions } from '@reactvision/
 import { useKeepAwake } from 'expo-keep-awake';
 import { usePreventRemove } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Linking, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArView, session, trackingText, useAr, type Aim, type Spot } from '../lib/ar';
 import { Body, Button, Buttons, color, Page } from './ui';
+
+const service = Platform.OS === 'ios' ? 'ARKit' : 'Google Play Services for AR';
 
 /** Checks AR support and the camera permission before starting the camera. */
 export function CameraGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<'checking' | 'ok' | 'blocked' | string>('checking');
   const check = async () => {
     try {
-      if (!(await isARSupportedOnDevice()).isARSupported) return setState("This phone doesn't support Google Play Services for AR, so it can't measure with the camera. You can still draw a room and type its lengths.");
+      if (!(await isARSupportedOnDevice()).isARSupported) return setState(`This phone doesn't support ${service}, so it can't measure with the camera. You can still draw a room and type its lengths.`);
       setState((await requestRequiredPermissions(['camera'])).camera ? 'ok' : 'blocked');
-    } catch (e) { setState(`The camera could not start: ${String(e)}. Check that Google Play Services for AR is installed and up to date.`); }
+    } catch (e) { setState(`The camera could not start: ${String(e)}.${Platform.OS === 'ios' ? '' : ` Check that ${service} is installed and up to date.`}`); }
   };
   useEffect(() => { void check(); }, []);
   if (state === 'ok') return <>{children}</>;

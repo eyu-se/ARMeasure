@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { outline, panels, type Shown } from '../../shared/src/model.ts';
+import { solids, type Shown } from '../../shared/src/model.ts';
 
 export default function View3D({ room }: { room: Shown }) {
   const host = useRef<HTMLDivElement>(null);
@@ -20,23 +20,19 @@ export default function View3D({ room }: { room: Shown }) {
     sun.position.set(4, 9, 6);
     scene.add(sun);
 
-    const pos: number[] = [], edge: number[] = [];
-    for (const [a, b, c, d] of panels(room)) {
-      pos.push(...a, ...b, ...c, ...a, ...c, ...d);
-      edge.push(...a, ...b, ...b, ...c, ...c, ...d, ...d, ...a);
+    const box = new THREE.Box3();
+    const looks = { Walls: ['#ffffff', 0.82], Floor: ['#c9b9a6', 1], Ceiling: ['#ffffff', 0.12], Columns: ['#aeb7bf', 1], Beams: ['#a98f6f', 0.9] } as const;
+    for (const part of solids(room)) {
+      const [color, opacity] = looks[part.name];
+      const shape = new THREE.BufferGeometry();
+      shape.setAttribute('position', new THREE.Float32BufferAttribute(part.triangles.flat(2), 3));
+      shape.computeVertexNormals();
+      scene.add(new THREE.Mesh(shape, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity === 1 })));
+      const lines = new THREE.BufferGeometry();
+      lines.setAttribute('position', new THREE.Float32BufferAttribute(part.edges.flat(2), 3));
+      scene.add(new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: '#16202b', transparent: true, opacity: 0.35 })));
+      box.expandByObject(scene.children[scene.children.length - 2]);
     }
-    const walls = new THREE.BufferGeometry();
-    walls.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    walls.computeVertexNormals();
-    scene.add(new THREE.Mesh(walls, new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide, transparent: true, opacity: 0.82, depthWrite: false })));
-    const lines = new THREE.BufferGeometry();
-    lines.setAttribute('position', new THREE.Float32BufferAttribute(edge, 3));
-    scene.add(new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: '#16202b', transparent: true, opacity: 0.35 })));
-    const floor = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(outline(room).map(([x, z]) => new THREE.Vector2(x, z)))), new THREE.MeshLambertMaterial({ color: '#c9b9a6', side: THREE.DoubleSide }));
-    floor.rotation.x = Math.PI / 2;
-    scene.add(floor);
-
-    const box = new THREE.Box3().setFromBufferAttribute(walls.getAttribute('position') as THREE.BufferAttribute);
     const mid = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
     const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500);
     camera.position.set(mid.x + size * 0.55, mid.y + size * 0.85, mid.z + size * 0.85);

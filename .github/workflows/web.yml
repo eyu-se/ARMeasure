@@ -2,7 +2,7 @@ name: Tests and web build
 
 on:
   push:
-    branches: [main, stage-1]
+    branches: [main, 'stage-*']
   pull_request:
 
 permissions:

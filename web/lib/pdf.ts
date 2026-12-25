@@ -1,7 +1,7 @@
 import fontkit from '@pdf-lib/fontkit';
 import { degrees, PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { legend, planDrawing, wallDrawing, type Drawing } from '../../shared/src/drawing.ts';
-import { areaText, lengthText, problems, show, totals, volumeText, wallName, type Room, type Unit } from '../../shared/src/model.ts';
+import { areaText, ceilingSlope, heightText, lengthText, openingNames, problems, show, totals, volumeText, wallName, type Room, type Unit } from '../../shared/src/model.ts';
 
 const MM = 72 / 25.4;
 const PAPER = { A4: [297 * MM, 210 * MM], A3: [420 * MM, 297 * MM] } as const;
@@ -92,12 +92,15 @@ export async function roomPdf(room: Room, project: string, unit: Unit, paper: 'A
     y -= 13;
   };
   heading('Totals');
-  fact('Floor area', areaText(t.floor, unit)); fact('Perimeter', lengthText(t.perimeter, unit)); fact('Ceiling height', lengthText(t.height, unit));
+  fact('Floor area', areaText(t.floor, unit)); fact('Perimeter', lengthText(t.perimeter, unit)); fact('Ceiling height', heightText(t, unit));
+  const slope = ceilingSlope(v);
+  if (slope) fact('Ceiling slope', `${((slope * 180) / Math.PI).toFixed(1)}°`);
   fact('Walls, less openings', areaText(t.wallsNet, unit)); fact('Volume', volumeText(t.volume, unit));
-  if (v.openings.length + v.niches.length + v.columns.length) heading('Openings and features');
-  for (const o of v.openings) fact(`${o.kind === 'door' ? 'Door' : 'Window'}, wall ${wallName(o.wall, v.walls.length)}`, `${lengthText(o.width, unit)} × ${lengthText(o.height, unit)}`);
+  if (v.openings.length + v.niches.length + v.columns.length + v.beams.length) heading('Openings and features');
+  for (const o of v.openings) fact(`${openingNames[o.kind]}, wall ${wallName(o.wall, v.walls.length)}`, `${lengthText(o.width, unit)} × ${lengthText(o.height, unit)}`);
   for (const n of v.niches) fact(`Niche, wall ${wallName(n.wall, v.walls.length)}`, `${lengthText(n.width, unit)} × ${lengthText(n.height, unit)}`), fact('   Depth', lengthText(n.depth, unit));
   for (const c of v.columns) fact('Column', `${lengthText(c.w, unit)} × ${lengthText(c.d, unit)}`);
+  for (const b of v.beams) fact('Beam, width × depth', `${lengthText(b.d, unit)} × ${lengthText(b.drop, unit)}`);
   heading('How it was measured');
   fact('Tape check', room.check ? `Wall ${wallName(room.check.wall, v.walls.length)}` : 'None');
   if (room.capture) fact('Closing gap', lengthText(room.capture.gap, unit));

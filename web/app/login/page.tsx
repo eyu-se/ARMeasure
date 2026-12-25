@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { api, clear, open } from '../../lib/client.ts';
@@ -31,6 +32,7 @@ export default function Login() {
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>{mode === 'login' ? 'Sign in' : 'Create account'}</button>
       </form>
+      {mode === 'login' && <Link href="/forgot">Forgot your password?</Link>}
       <button className="quiet" onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setError(null); }}>
         {mode === 'login' ? 'Create a new account' : 'I already have an account'}
       </button>

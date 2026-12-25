@@ -1,4 +1,5 @@
-import { arcOf, crossesItself, dist, parseNumber, signedArea, type P2, type V3 } from './geometry.ts';
+import { arcOf, crossesItself, dist, dist3, distToSegment, parseNumber, signedArea, type P2, type V3 } from './geometry.ts';
+import { archStops, buildCeiling, heightOn, meshHeight, meshVolume, openingArea, slopeOf, topAt, triangulate, type Ceiling, type Mesh, type Profile } from './ceiling.ts';
 
 // ---------- What is stored ----------
 
@@ -6,11 +7,15 @@ export type Unit = 'm' | 'cm' | 'ft';
 /** 'model' is reserved for the later 3D models project type. */
 export type Project = { name: string; type: 'measurements' | 'model'; unit: Unit; createdAt: string };
 
-export type Opening = { id: string; kind: 'door' | 'window'; wall: number; offset: number; width: number; height: number; sill: number };
+/** An arch is an open passage. Any opening can have a curved top: `height` is then its peak and `rise` the curved part. */
+export type Opening = { id: string; kind: 'door' | 'window' | 'arch'; wall: number; offset: number; width: number; height: number; sill: number; rise?: number };
+export const openingNames = { door: 'Door', window: 'Window', arch: 'Arch' } as const;
 /** A recess going outwards from a wall. */
 export type Niche = { id: string; wall: number; offset: number; width: number; height: number; sill: number; depth: number };
 /** Free-standing, or against a wall. x and z are its centre; angle is in radians. */
 export type Column = { id: string; x: number; z: number; w: number; d: number; angle: number };
+/** x and z are its centre, w its length, d its width, and drop how far it hangs below the ceiling. */
+export type Beam = Column & { drop: number };
 
 /**
  * Lengths are kept as the camera read them. `check` holds the one tape reading, and every
@@ -27,6 +32,10 @@ export type Room = {
   openings: Opening[];
   niches: Niche[];
   columns: Column[];
+  /** Missing in rooms saved before stage 2. */
+  beams?: Beam[];
+  /** Null or missing when the ceiling is flat at `height`. */
+  ceiling?: Ceiling | null;
   check: { wall: number; tape: number; camera: number } | null;
   /** Walls whose length was typed in from a tape. */
   taped: number[];
@@ -46,7 +55,11 @@ export type Wall = {
   index: number; a: P2; b: P2; bulge: number; length: number; radius: number | null; chord: number; sweep: number;
   points: P2[]; source: 'camera' | 'corrected' | 'tape' | 'drawn';
 };
-export type Shown = Omit<Room, 'check' | 'capture' | 'taped'> & { scale: number; walls: Wall[]; outwards: 1 | -1 };
+export type Shown = Omit<Room, 'check' | 'capture' | 'taped' | 'beams' | 'ceiling'> & {
+  scale: number; walls: Wall[]; outwards: 1 | -1; beams: Beam[]; ceiling: Ceiling | null;
+  /** The worked-out ceiling, or null when it is flat. */
+  roof: { profiles: Profile[]; mesh: Mesh } | null;
+};
 
 export const scaleOf = (r: Room) => (r.check ? r.check.tape / r.check.camera : 1);
 
@@ -64,11 +77,14 @@ export function show(r: Room): Shown {
     };
   });
   const s = <T extends object>(o: T, keys: (keyof T)[]) => ({ ...o, ...Object.fromEntries(keys.map((q) => [q, (o[q] as number) * k])) }) as T;
+  const ceiling = r.ceiling ? { heights: r.ceiling.heights.map((h) => h * k), spots: r.ceiling.spots.map((o) => s(o, ['x', 'z', 'h'])) } : null;
   return {
     projectId: r.projectId, name: r.name, createdAt: r.createdAt, corners, bulges: r.bulges, height: r.height * k,
-    openings: r.openings.map((o) => s(o, ['offset', 'width', 'height', 'sill'])),
+    openings: r.openings.map((o) => ({ ...s(o, ['offset', 'width', 'height', 'sill']), ...(o.rise ? { rise: o.rise * k } : {}) })),
     niches: r.niches.map((o) => s(o, ['offset', 'width', 'height', 'sill', 'depth'])),
     columns: r.columns.map((o) => s(o, ['x', 'z', 'w', 'd'])),
+    beams: (r.beams ?? []).map((o) => s(o, ['x', 'z', 'w', 'd', 'drop'])),
+    ceiling, roof: ceiling && buildCeiling(walls, ceiling),
     scale: k, walls, outwards: signedArea(corners, r.bulges) >= 0 ? 1 : -1,
   };
 }
@@ -93,6 +109,16 @@ export function columnCorners(c: Column): P2[] {
   });
 }
 
+/** Ceiling height along a wall, as [distance, height] points. */
+export const profileOf = (v: Shown, i: number): Profile => v.roof?.profiles[i] ?? [[0, v.height], [v.walls[i].length, v.height]];
+/** Ceiling height above a place in the room, ignoring beams. */
+export const heightAt = (v: Shown, p: P2): number => (v.roof ? meshHeight(v.roof.mesh, p) ?? v.height : v.height);
+export function heightRange(v: Shown): [number, number] {
+  const all = v.roof ? v.roof.mesh.points.map((p) => p[1]) : [v.height];
+  return [Math.min(...all), Math.max(...all)];
+}
+export const ceilingSlope = (v: Shown): number | null => (v.roof ? slopeOf(v.roof.mesh) : null);
+
 /** The floor outline, going round niches that reach the floor. */
 export function outline(v: Shown): P2[] {
   const out: P2[] = [];
@@ -107,20 +133,25 @@ export function outline(v: Shown): P2[] {
   return out;
 }
 
-export type Totals = { floor: number; perimeter: number; height: number; wallsNet: number; volume: number };
+export type Totals = { floor: number; perimeter: number; low: number; high: number; wallsNet: number; volume: number };
 
 export function totals(v: Shown): Totals {
-  const room = Math.abs(signedArea(v.corners, v.bulges));
-  const columns = v.columns.reduce((s, c) => s + c.w * c.d, 0);
-  const round = v.walls.reduce((s, w) => s + w.length, 0);
-  let floor = room - columns, perimeter = round, wallsNet = round * v.height, volume = (room - columns) * v.height;
+  const room = Math.abs(signedArea(v.corners, v.bulges)), [low, high] = heightRange(v);
+  let floor = room, volume = v.roof ? meshVolume(v.roof.mesh) : room * v.height;
+  let perimeter = 0, wallsNet = 0;
+  for (const w of v.walls) {
+    perimeter += w.length;
+    profileOf(v, w.index).forEach(([x, h], i, all) => { if (i) wallsNet += ((x - all[i - 1][0]) * (h + all[i - 1][1])) / 2; });
+  }
+  for (const c of v.columns) { floor -= c.w * c.d; volume -= c.w * c.d * heightAt(v, [c.x, c.z]); }
+  for (const b of v.beams) volume -= b.w * b.d * b.drop;
   for (const n of v.niches) {
     if (n.sill < 0.01) { floor += n.width * n.depth; perimeter += 2 * n.depth; }
     wallsNet += 2 * n.depth * n.height;
     volume += n.width * n.depth * n.height;
   }
-  for (const o of v.openings) wallsNet -= o.width * o.height;
-  return { floor, perimeter, height: v.height, wallsNet, volume };
+  for (const o of v.openings) wallsNet -= openingArea(o);
+  return { floor, perimeter, low, high, wallsNet, volume };
 }
 
 /** Things the user should fix. Nothing here blocks saving. */
@@ -133,8 +164,10 @@ export function problems(v: Shown): string[] {
     const w = v.walls[o.wall];
     if (!w || w.bulge) { out.push(`A ${o.label} is on a curved wall, which isn't supported yet.`); continue; }
     if (o.offset < -eps || o.offset + o.width > w.length + eps) out.push(`A ${o.label} runs past the end of wall ${wallName(o.wall, v.walls.length)}.`);
-    if (o.sill + o.height > v.height + eps) out.push(`A ${o.label} on wall ${wallName(o.wall, v.walls.length)} is taller than the room.`);
+    if (archStops(o).some((x) => topAt(o, x) > heightOn(profileOf(v, o.wall), x) + eps)) out.push(`A ${o.label} on wall ${wallName(o.wall, v.walls.length)} is taller than the wall there.`);
   }
+  for (const b of v.beams) if (b.drop > heightAt(v, [b.x, b.z]) - 1) out.push('A beam hangs lower than 1 m above the floor. Check its depth.');
+  if (v.roof && v.ceiling!.spots.some((p) => meshHeight(v.roof!.mesh, [p.x, p.z]) === null && !v.walls.some((w) => w.points.slice(1).some((q, i) => distToSegment([p.x, p.z], w.points[i], q) < 0.08)))) out.push('A ceiling height is outside the room.');
   items.forEach((p, i) => items.slice(i + 1).forEach((q) => {
     if (p.wall === q.wall && p.offset < q.offset + q.width - eps && q.offset < p.offset + p.width - eps
       && p.sill < q.sill + q.height - eps && q.sill < p.sill + p.height - eps) {
@@ -214,6 +247,9 @@ export function parseLength(text: string, unit: Unit, allowZero = false): number
 }
 export const unitLabel = (u: Unit) => (u === 'ft' ? '' : ` ${u}`);
 export const lengthText = (m: number, u: Unit) => formatLength(m, u) + unitLabel(u);
+/** "2.80 m", or "2.40 to 3.10 m" for a ceiling that isn't flat. */
+export const heightText = (t: { low: number; high: number }, u: Unit) =>
+  (t.high - t.low < 0.005 ? lengthText(t.high, u) : `${formatLength(t.low, u)} to ${lengthText(t.high, u)}`);
 export const areaText = (a: number, u: Unit) => (u === 'ft' ? `${(a / 0.09290304).toFixed(1)} sq ft` : `${a.toFixed(2)} m²`);
 export const volumeText = (a: number, u: Unit) => (u === 'ft' ? `${(a / 0.028316846592).toFixed(0)} cu ft` : `${a.toFixed(2)} m³`);
 
@@ -258,9 +294,13 @@ export function invalid(kind: string, d: unknown): string | null {
   if (!list(d.bulges, n, (b) => num(b, -10, 10)) || d.bulges.length !== n) return 'bulges';
   if (!num(d.height, 0.5, 50)) return 'height';
   const box = (o: any) => str(o.id, 64) && wall(o.wall, n) && num(o.offset, -50, 500) && num(o.width, 0.01, 100) && num(o.height, 0.01, 50) && num(o.sill, 0, 50);
-  if (!list(d.openings, 200, (o) => box(o) && ['door', 'window'].includes(o.kind))) return 'openings';
+  if (!list(d.openings, 200, (o) => box(o) && Object.hasOwn(openingNames, o.kind) && (o.rise === undefined || num(o.rise, 0, o.height)))) return 'openings';
   if (!list(d.niches, 200, (o) => box(o) && num(o.depth, 0.01, 50))) return 'niches';
-  if (!list(d.columns, 200, (o) => str(o.id, 64) && num(o.x, -1000, 1000) && num(o.z, -1000, 1000) && num(o.w, 0.01, 50) && num(o.d, 0.01, 50) && num(o.angle, -10, 10))) return 'columns';
+  const post = (o: any) => str(o.id, 64) && num(o.x, -1000, 1000) && num(o.z, -1000, 1000) && num(o.w, 0.01, 100) && num(o.d, 0.01, 50) && num(o.angle, -10, 10);
+  if (!list(d.columns, 200, post)) return 'columns';
+  if (d.beams !== undefined && !list(d.beams, 200, (o) => post(o) && num(o.drop, 0.01, 50))) return 'beams';
+  if (d.ceiling !== undefined && d.ceiling !== null && !(obj(d.ceiling) && list(d.ceiling.heights, n, (h) => num(h, 0.3, 50)) && d.ceiling.heights.length === n
+    && list(d.ceiling.spots, 200, (o) => str(o.id, 64) && num(o.x, -1000, 1000) && num(o.z, -1000, 1000) && num(o.h, 0.3, 50)))) return 'ceiling';
   if (d.check !== null && !(obj(d.check) && wall(d.check.wall, n) && num(d.check.tape, 0.01, 500) && num(d.check.camera, 0.01, 500))) return 'check';
   if (!list(d.taped, n, (w) => wall(w, n))) return 'taped';
   const c = d.capture;
@@ -271,36 +311,66 @@ export function invalid(kind: string, d: unknown): string | null {
 
 // ---------- Simple 3D ----------
 
-/** A flat rectangle: corner points in order, [x, y up, z]. */
-export type Panel = [V3, V3, V3, V3];
+export type Triangle = [V3, V3, V3];
+export type Part = { name: 'Walls' | 'Floor' | 'Ceiling' | 'Columns' | 'Beams'; triangles: Triangle[]; /** Outlines worth drawing. */ edges: [V3, V3][] };
 
-export function panels(v: Shown): Panel[] {
-  const out: Panel[] = [];
-  const upright = (a: P2, b: P2, y0: number, y1: number) => { if (y1 - y0 > 1e-4 && dist(a, b) > 1e-4) out.push([[a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]]); };
+/** The whole room as flat pieces, in metres with y up. */
+export function solids(v: Shown): Part[] {
+  const part = (name: Part['name']): Part => ({ name, triangles: [], edges: [] });
+  const walls = part('Walls'), floor = part('Floor'), ceiling = part('Ceiling'), columns = part('Columns'), beams = part('Beams');
+  const quad = (to: Part, a: V3, b: V3, c: V3, d: V3) => {
+    for (const t of [[a, b, c], [a, c, d]] as Triangle[]) if (dist3(t[0], t[1]) > 1e-5 && dist3(t[1], t[2]) > 1e-5 && dist3(t[2], t[0]) > 1e-5) to.triangles.push(t);
+  };
+  const flat = (p: P2, y: number): V3 => [p[0], y, p[1]];
+
   for (const w of v.walls) {
-    if (w.bulge) { w.points.slice(1).forEach((p, i) => upright(w.points[i], p, 0, v.height)); continue; }
-    const holes = [...v.openings, ...v.niches].filter((o) => o.wall === w.index);
-    const cuts = [0, w.length, ...holes.flatMap((h) => [h.offset, h.offset + h.width])].filter((x) => x >= 0 && x <= w.length).sort((a, b) => a - b);
+    const profile = profileOf(v, w.index), ceil = (x: number) => heightOn(profile, x);
+    const holes = w.bulge ? [] : [...v.openings, ...v.niches].filter((o) => o.wall === w.index);
+    // Cut the wall into upright strips, so that every edge inside a strip is straight.
+    let run = 0;
+    const bends = w.points.map((p, i) => { run += i ? dist(w.points[i - 1], p) : 0; return run; });
+    const place = (x: number): P2 => {
+      if (!w.bulge) return onWall(v, w.index, x);
+      const i = Math.max(1, bends.findIndex((q) => q >= x - 1e-9)), t = (x - bends[i - 1]) / (bends[i] - bends[i - 1] || 1);
+      return [w.points[i - 1][0] + (w.points[i][0] - w.points[i - 1][0]) * t, w.points[i - 1][1] + (w.points[i][1] - w.points[i - 1][1]) * t];
+    };
+    const cuts = [...bends, ...profile.map((p) => p[0]), ...holes.flatMap(archStops)].filter((x) => x >= 0 && x <= run).sort((a, b) => a - b).filter((x, i, all) => i === 0 || x - all[i - 1] > 1e-6);
     for (let i = 1; i < cuts.length; i++) {
-      const [p, q] = [cuts[i - 1], cuts[i]], mid = (p + q) / 2;
-      let y = 0;
+      const p = cuts[i - 1], q = cuts[i], mid = (p + q) / 2, P = place(p), Q = place(q);
+      let y0 = 0, y1 = 0;
       for (const h of holes.filter((x) => x.offset < mid && x.offset + x.width > mid).sort((a, b) => a.sill - b.sill)) {
-        upright(onWall(v, w.index, p), onWall(v, w.index, q), y, h.sill);
-        y = Math.max(y, h.sill + h.height);
+        if (h.sill > Math.max(y0, y1) + 1e-6) quad(walls, flat(P, y0), flat(Q, y1), flat(Q, h.sill), flat(P, h.sill));
+        y0 = Math.max(y0, topAt(h, p)); y1 = Math.max(y1, topAt(h, q));
       }
-      upright(onWall(v, w.index, p), onWall(v, w.index, q), y, v.height);
+      if (ceil(p) > y0 + 1e-6 || ceil(q) > y1 + 1e-6) quad(walls, flat(P, y0), flat(Q, y1), flat(Q, Math.max(y1, ceil(q))), flat(P, Math.max(y0, ceil(p))));
+      walls.edges.push([flat(P, 0), flat(Q, 0)], [flat(P, ceil(p)), flat(Q, ceil(q))]);
+    }
+    walls.edges.push([flat(w.a, 0), flat(w.a, ceil(0))]);
+    for (const h of holes) {
+      const top = archStops(h).map((x) => flat(place(x), topAt(h, x)));
+      const ring = [flat(place(h.offset), h.sill), ...top, flat(place(h.offset + h.width), h.sill)];
+      ring.forEach((p, i) => walls.edges.push([p, ring[(i + 1) % ring.length]]));
     }
   }
   for (const n of v.niches) {
     if (!v.walls[n.wall] || v.walls[n.wall].bulge) continue;
     const e = n.offset + n.width, y0 = n.sill, y1 = n.sill + n.height;
     const [a, b, c, d] = [onWall(v, n.wall, n.offset), onWall(v, n.wall, n.offset, n.depth), onWall(v, n.wall, e, n.depth), onWall(v, n.wall, e)];
-    upright(a, b, y0, y1); upright(b, c, y0, y1); upright(c, d, y0, y1);
-    for (const y of [y0, y1]) out.push([[a[0], y, a[1]], [b[0], y, b[1]], [c[0], y, c[1]], [d[0], y, d[1]]]);
+    for (const [p, q] of [[a, b], [b, c], [c, d]]) { quad(walls, flat(p, y0), flat(q, y0), flat(q, y1), flat(p, y1)); walls.edges.push([flat(p, y0), flat(q, y0)], [flat(p, y1), flat(q, y1)], [flat(q, y0), flat(q, y1)]); }
+    quad(ceiling, flat(a, y1), flat(b, y1), flat(c, y1), flat(d, y1));
+    quad(floor, flat(a, y0), flat(b, y0), flat(c, y0), flat(d, y0));
   }
-  for (const c of v.columns) {
-    const p = columnCorners(c);
-    p.forEach((q, i) => upright(q, p[(i + 1) % 4], 0, v.height));
-  }
-  return out;
+  const base = v.walls.flatMap((w) => w.points.slice(0, -1)).map((p) => flat(p, 0)), pick = (pts: V3[]) => (t: [number, number, number]): Triangle => [pts[t[0]], pts[t[1]], pts[t[2]]];
+  const cut = triangulate(base);
+  floor.triangles.push(...cut.map(pick(base)));
+  ceiling.triangles.push(...(v.roof ? v.roof.mesh.triangles.map(pick(v.roof.mesh.points)) : cut.map(pick(base.map((p): V3 => [p[0], v.height, p[2]])))));
+
+  const block = (to: Part, c: Column, low: (p: P2) => number, high: (p: P2) => number, under: boolean) => {
+    const p = columnCorners(c), lo = p.map((q) => flat(q, low(q))), hi = p.map((q) => flat(q, high(q)));
+    p.forEach((_, i) => { const j = (i + 1) % 4; quad(to, lo[i], lo[j], hi[j], hi[i]); to.edges.push([lo[i], lo[j]], [hi[i], hi[j]], [lo[i], hi[i]]); });
+    if (under) quad(to, lo[0], lo[1], lo[2], lo[3]);
+  };
+  for (const c of v.columns) block(columns, c, () => 0, (q) => heightAt(v, q), false);
+  for (const b of v.beams) block(beams, b, (q) => heightAt(v, q) - b.drop, (q) => heightAt(v, q), true);
+  return [walls, floor, ceiling, columns, beams].filter((x) => x.triangles.length);
 }
