@@ -205,6 +205,7 @@ export async function claim(req: Request, b: Record<string, unknown>) {
   const who = await worker(req), s = serviceOf(b.service);
   if (!s || (s.start === 'helper') !== (who === 'helper')) throw new HttpError(403, 'This key cannot be used for that service.');
   const methods = Array.isArray(b.methods) ? b.methods.filter((m) => typeof m === 'string') : [];
+  await settings(); // the helper may be here before anyone opened the admin page
   await query('update ai_settings set workers = workers || jsonb_build_object($1::text, now())', [s.id]);
   await query(`update ai_runs set state = case when tries < 2 then 'waiting' else 'failed' end, note = 'It stopped before it was finished.' where state = 'running' and claimed_at < now() - interval '45 minutes'`);
   const [run] = await query<{ id: string; method: Method; name: string; size: number }>(`with next as (

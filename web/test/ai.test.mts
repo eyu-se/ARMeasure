@@ -45,6 +45,12 @@ test('only administrators get in', async () => {
   assert.equal((await go(ai.GET, 'GET', boss)).status, 200);
 });
 
+test('the helper can make contact before anyone opened the page', async () => {
+  await query('delete from ai_settings');
+  assert.deepEqual((await go(claim.POST, 'POST', process.env.AI_WORKER_KEY!, { service: 'server', methods: ['depth'] })).data, { run: null });
+  assert.ok((await go(ai.GET, 'GET', boss)).data.workers.server);
+});
+
 test('keys are stored encrypted and never sent back', async () => {
   const values = { geminiKey: 'AIzaSecretSecretSecret1234', geminiPlan: 'free', geminiModel: 'gemini-3.5-flash-lite' };
   const r = await go(ai.PUT, 'PUT', boss, { service: 'gemini', method: 'gemini', values, agreed: false });
