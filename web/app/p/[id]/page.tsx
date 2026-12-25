@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { areaText, fieldText, measurementFields, rename, show, totals, type Unit } from '../../../../shared/src/model.ts';
 import { Frame } from '../../../components/Frame.tsx';
+import { Photos } from '../../../components/Photos.tsx';
 import { change, create, get, listOf, remove, useStore } from '../../../lib/client.ts';
 
 export default function Page() { return <Frame><ProjectView /></Frame>; }
@@ -39,9 +40,12 @@ function ProjectView() {
         <h2>Single measurements</h2>
         <ul className="list">
           {singles.map((m) => (
-            <li key={m.id} className="item row between">
+            <li key={m.id} className="card">
+              <div className="row between">
               <span><strong>{m.doc.name}</strong><span className="muted">{measurementFields[m.doc.tool].filter((f) => m.doc.values[f.key] !== undefined).map((f) => `${f.label} ${fieldText(m.doc.values[f.key], f.kind, unit)}`).join(', ')}. Camera only.</span></span>
               <button className="quiet" aria-label={`Delete ${m.doc.name}`} onClick={() => { if (confirm(`Delete “${m.doc.name}”?`)) remove(m.id); }}>Delete</button>
+              </div>
+              <Photos ids={m.doc.photos} of={m.doc.name} onChange={(photos) => change(m.id, { ...m.doc, photos })} />
             </li>
           ))}
         </ul>

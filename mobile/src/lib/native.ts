@@ -1,13 +1,16 @@
 // Everything the app keeps on the phone goes through here.
 import { randomUUID } from 'expo-crypto';
+import { Directory, File, Paths, UploadType } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { openDatabaseSync } from 'expo-sqlite';
 import type { LocalItem } from '../../../shared/src/index.ts';
 
+const folder = new Directory(Paths.document, 'photos');
 const db = openDatabaseSync('measurements.db');
 db.execSync(`
 pragma journal_mode = wal;
 create table if not exists items (id text primary key not null, json text not null);
+create table if not exists photos (id text primary key not null);
 create table if not exists meta (key text primary key not null, value text not null);
 `);
 
@@ -18,8 +21,27 @@ export const saveItems = (items: LocalItem[]) => db.withTransactionSync(() => {
 export const getMeta = (key: string) => db.getAllSync<{ value: string }>('select value from meta where key = ?', key)[0]?.value ?? null;
 export const setMeta = (key: string, value: string) => { db.runSync('insert or replace into meta (key, value) values (?, ?)', key, value); };
 /** Removes all projects and the sync position, but keeps the server address. */
-export const wipe = () => db.withTransactionSync(() => { db.runSync('delete from items'); db.runSync(`delete from meta where key in ('cursor', 'owner')`); });
+export const wipe = () => db.withTransactionSync(() => { if (folder.exists) folder.delete(); db.runSync('delete from photos'); db.runSync('delete from items'); db.runSync(`delete from meta where key in ('cursor', 'owner')`); });
 
 export const getToken = () => SecureStore.getItem('token');
 export const setToken = async (token: string | null) => { if (token) await SecureStore.setItemAsync('token', token); else await SecureStore.deleteItemAsync('token'); };
 export const newId = () => randomUUID();
+
+// ---------- Photos ----------
+// Each photo is a file named after its id. The photos table lists the ones the server doesn't have yet.
+
+const photoFile = (id: string) => new File(folder, `${id}.jpg`);
+
+export function keepPhoto(uri: string): string {
+  if (!folder.exists) folder.create();
+  const id = newId();
+  new File(uri).copySync(photoFile(id));
+  db.runSync('insert into photos (id) values (?)', id);
+  return id;
+}
+export const localPhoto = (id: string): string | null => { const f = photoFile(id); return f.exists ? f.uri : null; };
+export const unsentPhotos = (): string[] => db.getAllSync<{ id: string }>('select id from photos').map((r) => r.id);
+export const photoSent = (id: string) => { db.runSync('delete from photos where id = ?', id); };
+export async function uploadPhoto(id: string, url: string, headers: Record<string, string>): Promise<{ status: number; body: string }> {
+  return photoFile(id).upload(url, { httpMethod: 'PUT', uploadType: UploadType.BINARY_CONTENT, headers });
+}

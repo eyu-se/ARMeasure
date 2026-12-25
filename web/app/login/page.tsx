@@ -8,6 +8,7 @@ export default function Login() {
   const router = useRouter();
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [error, setError] = useState<string | null>(null);
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -15,12 +16,20 @@ export default function Login() {
     setBusy(true);
     setError(null);
     try {
-      await api(`auth/${mode}`, 'POST', { email: f.get('email'), password: f.get('password') });
+      const r = await api<{ email: string; confirm?: boolean }>(`auth/${mode}`, 'POST', { email: f.get('email'), password: f.get('password') });
+      if (r.confirm) { setSentTo(r.email); return; }
       clear();
       await open();
       router.replace('/');
     } catch (x) { setError((x as Error).message); setBusy(false); }
   };
+  if (sentTo) return (
+    <main className="page" style={{ maxWidth: 440 }}>
+      <h1>Check your email</h1>
+      <p role="status">We sent a link to {sentTo}. Open it and enter your password to finish. Check your spam folder too.</p>
+      <button onClick={() => { setSentTo(null); setMode('login'); setBusy(false); }}>Back to sign in</button>
+    </main>
+  );
   return (
     <main className="page" style={{ maxWidth: 440 }}>
       <h1>{mode === 'login' ? 'Sign in' : 'Create an account'}</h1>

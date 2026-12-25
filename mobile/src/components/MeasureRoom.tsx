@@ -2,7 +2,7 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, Platform } from 'react-native';
 import {
-  arcOf, archStops, closeRoom, crossesItself, dist, fitArc, fitArch, gapIsLarge, heightAt, lengthText, lineCrossing, show, signedArea, topAt, type Beam, type Ceiling, type Column, type Niche, type Opening, type P2, type Room, type Unit, type V3,
+  alongWall, arcOf, archStops, closeRoom, crossesItself, dist, fitArc, fitArch, gapIsLarge, heightAt, lengthText, lineCrossing, show, signedArea, topAt, type Beam, type Ceiling, type Column, type Niche, type Opening, type P2, type Room, type Unit, type V3,
 } from '../../../shared/src/index.ts';
 import { session, useAr, type Aim, type Mark, type Spot } from '../lib/ar';
 import { newId } from '../lib/native';
@@ -63,7 +63,7 @@ export function MeasureRoom({ projectId, unit, name }: { projectId: string; unit
   // Point the cursor at the right thing for this step.
   const pendingSill = w.taps.length ? Math.min(...w.taps.map((t) => t.wall?.up ?? 0)) : 0;
   useEffect(() => {
-    const walls = w.closed ? w.closed.corners.flatMap((a, i) => (w.closed!.bulges[i] ? [] : [{ index: i, a, b: w.closed!.corners[(i + 1) % n] }])) : [];
+    const walls = w.closed ? w.closed.corners.flatMap((a, i) => (w.closed!.bulges[i] && w.step === 'beam' ? [] : [{ index: i, a, b: w.closed!.corners[(i + 1) % n], bulge: w.closed!.bulges[i] }])) : [];
     const one = w.taps[0]?.wall?.index;
     const aim: Aim = w.step === 'floor' ? { on: 'find-floor' }
       : w.step === 'height-top' || w.step === 'spot-top' ? { on: 'vertical', base: w.base! }
@@ -82,12 +82,14 @@ export function MeasureRoom({ projectId, unit, name }: { projectId: string; unit
     if (c) c.corners.forEach((a, i) => wall(a, c.corners[(i + 1) % n], c.bulges[i]));
     else w.corners.slice(1).forEach((b, i) => wall(w.corners[i], b, bulgeOf(w, i, b).bulge));
     const onWall = (i: number, along: number, h: number): V3 => {
-      const a = c!.corners[i], b = c!.corners[(i + 1) % n], k = along / dist(a, b);
-      return [a[0] + (b[0] - a[0]) * k, y + h, a[1] + (b[1] - a[1]) * k];
+      const { p } = alongWall(c!.corners[i], c!.corners[(i + 1) % n], c!.bulges[i], along);
+      return [p[0], y + h, p[1]];
     };
     for (const o of [...w.openings, ...w.niches]) {
       const l = o.offset, r = o.offset + o.width;
-      marks.push({ points: [onWall(o.wall, l, o.sill), ...archStops(o).map((x) => onWall(o.wall, x, topAt(o, x))), onWall(o.wall, r, o.sill), onWall(o.wall, l, o.sill)], accent: true, label: `${text(o.width)} × ${text(o.height)}` });
+      // On a curved wall the bottom edge has to follow the wall as well.
+      const base = c!.bulges[o.wall] ? [0.75, 0.5, 0.25].map((k) => l + (r - l) * k) : [], top = c!.bulges[o.wall] && !('rise' in o && o.rise) ? [l, ...[...base].reverse(), r] : archStops(o);
+      marks.push({ points: [onWall(o.wall, l, o.sill), ...top.map((x) => onWall(o.wall, x, topAt(o, x))), onWall(o.wall, r, o.sill), ...base.map((x) => onWall(o.wall, x, o.sill)), onWall(o.wall, l, o.sill)], accent: true, label: `${text(o.width)} × ${text(o.height)}` });
     }
     for (const b of w.beams) {
       const e: P2 = [(Math.cos(b.angle) * b.w) / 2, (Math.sin(b.angle) * b.w) / 2], q: P2 = [(-Math.sin(b.angle) * b.d) / 2, (Math.cos(b.angle) * b.d) / 2];
@@ -211,7 +213,9 @@ export function MeasureRoom({ projectId, unit, name }: { projectId: string; unit
       case 'niche-depth': {
         const r = rect(w.taps[0], w.taps[1]), a = w.closed!.corners[r.wall], b = w.closed!.corners[(r.wall + 1) % n], l = dist(a, b);
         const outwards = signedArea(w.closed!.corners, w.closed!.bulges) >= 0 ? 1 : -1;
-        const depth = (((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / l) * outwards;
+        const bulge = w.closed!.bulges[r.wall], arc = arcOf(a, b, bulge);
+        const left = bulge ? (dist(p, arc.centre) - arc.radius) * Math.sign(bulge) : ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / l;
+        const depth = left * outwards;
         if (depth < 0.03) return 'That point is not behind the wall. Aim at the back of the niche.';
         return go({ niches: [...w.niches, { ...r, depth }], taps: [], step: 'features' });
       }

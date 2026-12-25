@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto';
 import { query, transaction } from './db.ts';
 import { HttpError } from './http.ts';
-import { appUrl, sendMail } from './mail.ts';
+import { appUrl, mailReady, sendMail } from './mail.ts';
 
 const COOKIE = 'session';
 const DAYS = 60;
@@ -101,26 +101,63 @@ export async function reset(req: Request, b: Record<string, unknown>): Promise<R
   await transaction(async (c) => {
     const { rows: [r] } = await c.query<{ user_id: string }>('delete from resets where token_hash = $1 and expires_at > now() returning user_id', [sha(token)]);
     if (!r) throw new HttpError(400, 'This link has expired or was already used. Ask for a new one.');
-    await c.query('update users set password = $2 where id = $1', [r.user_id, hash]);
+    // Opening the link also proves that the address is theirs.
+    await c.query('update users set password = $2, confirmed = true where id = $1', [r.user_id, hash]);
+    await c.query('delete from confirms where user_id = $1', [r.user_id]);
     await c.query('delete from sessions where user_id = $1', [r.user_id]);
     await c.query('delete from resets where user_id = $1', [r.user_id]);
   });
   return Response.json({ ok: true });
 }
 
+async function sendConfirmation(user: { id: string; email: string }) {
+  await limit(`confirm:${user.email}`, 3);
+  const token = randomBytes(32).toString('base64url');
+  await query('delete from confirms where user_id = $1', [user.id]);
+  await query(`insert into confirms values ($1, $2, now() + interval '3 days')`, [sha(token), user.id]);
+  void sendMail(user.email, 'Confirm your Measurements account', `Open this link and enter your password to start using your account. It works for 3 days.\n\n${appUrl()}/confirm#${token}\n\nIf you didn't create an account, ignore this email.\n`)
+    .catch((e: Error) => console.error('confirmation email failed:', e.message));
+}
+
+/**
+ * Needs the password as well as the link. Otherwise someone could sign up with another person's
+ * address, and that person's click would switch on an account whose password they don't know.
+ */
+export async function confirm(req: Request, b: Record<string, unknown>): Promise<Response> {
+  const token = typeof b.token === 'string' ? b.token.slice(0, 100) : '', password = typeof b.password === 'string' ? b.password.slice(0, 200) : '';
+  await limit(`confirm-ip:${address(req)}`, 20);
+  const [user] = await query<{ id: string; email: string; password: string }>('select u.id, u.email, u.password from confirms c join users u on u.id = c.user_id where c.token_hash = $1 and c.expires_at > now()', [sha(token)]);
+  if (!user) throw new HttpError(400, 'This link has expired or was already used. Sign in to get a new one.');
+  await limit(`login:${user.email}`, 10);
+  if (!(await matches(password, user.password))) throw new HttpError(401, 'The password is wrong.');
+  // Only if the password is still the one just checked, in case someone signed up again meanwhile.
+  const [ok] = await query('update users set confirmed = true where id = $1 and password = $2 returning id', [user.id, user.password]);
+  if (!ok) throw new HttpError(400, 'This link has expired or was already used. Sign in to get a new one.');
+  await query('delete from confirms where user_id = $1', [user.id]);
+  return startSession(req, user);
+}
+
 export async function signUp(req: Request, b: Record<string, unknown>): Promise<Response> {
   const { email, password } = credentials(b);
   strong(password);
   await limit(`signup:${address(req)}`, 30);
-  const [user] = await query<{ id: string; email: string }>('insert into users (email, password) values ($1, $2) on conflict do nothing returning id, email', [email, await hashPassword(password)]);
+  await query(`delete from users where not confirmed and created_at < now() - interval '7 days'`);
+  const ask = mailReady();
+  // An address nobody has confirmed can be signed up again, so a stranger can't block it.
+  const [user] = await query<{ id: string; email: string }>(
+    `insert into users (email, password, confirmed) values ($1, $2, $3)
+     on conflict (email) do update set password = excluded.password, confirmed = excluded.confirmed, created_at = now() where not users.confirmed returning id, email`,
+    [email, await hashPassword(password), !ask]);
   if (!user) throw new HttpError(409, 'There is already an account with this email. Sign in instead.');
-  return startSession(req, user);
+  if (!ask) return startSession(req, user);
+  await sendConfirmation(user);
+  return Response.json({ email: user.email, confirm: true });
 }
 
 async function checkPassword(req: Request, email: string, password: string) {
   await limit(`ip:${address(req)}`, 60);
   await limit(`login:${email}`, 10);
-  const [user] = await query<{ id: string; email: string; password: string }>('select id, email, password from users where email = $1', [email]);
+  const [user] = await query<{ id: string; email: string; password: string; confirmed: boolean }>('select id, email, password, confirmed from users where email = $1', [email]);
   // Do the same work for unknown emails, so the time taken gives nothing away.
   const ok = await matches(password, user?.password ?? await (decoy ??= hashPassword('decoy')));
   if (!user || !ok) throw new HttpError(401, 'The email or password is wrong.');
@@ -130,7 +167,12 @@ async function checkPassword(req: Request, email: string, password: string) {
 
 export async function signIn(req: Request, b: Record<string, unknown>): Promise<Response> {
   const { email, password } = credentials(b);
-  return startSession(req, await checkPassword(req, email, password));
+  const user = await checkPassword(req, email, password);
+  if (!user.confirmed && mailReady()) {
+    await sendConfirmation(user);
+    throw new HttpError(403, 'Confirm your email first. We just sent you a new link.');
+  }
+  return startSession(req, user);
 }
 
 export async function signOut(req: Request): Promise<Response> {

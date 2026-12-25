@@ -11,6 +11,7 @@ import {
   type Beam, type Column, type Niche, type Opening, type Room, type Unit,
 } from '../../../../shared/src/model.ts';
 import { Frame } from '../../../components/Frame.tsx';
+import { Photos } from '../../../components/Photos.tsx';
 import { Sheet } from '../../../components/Sheet.tsx';
 import { change, get, remove, useStore } from '../../../lib/client.ts';
 
@@ -84,7 +85,7 @@ function Editor({ id, room, unit, project }: { id: string; room: Room; unit: Uni
   const u = (m: number) => unscale(room, m), xs = v.corners.map((c) => c[0]), zs = v.corners.map((c) => c[1]);
   const centre: P2 = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2];
   const add = (kind: Opening['kind'] | 'niche') => {
-    if (!w || w.bulge) return;
+    if (!w) return;
     const top = Math.min(...profileOf(v, w.index).map((p) => p[1]));
     const size = { door: [0.9, Math.min(2.1, top), 0], window: [1.2, Math.min(1.2, top * 0.5), Math.min(0.9, top * 0.3)], arch: [1.2, Math.min(2.3, top), 0], niche: [1, top, 0] }[kind];
     const width = Math.min(size[0], w.length * 0.8), base = { id: crypto.randomUUID(), wall: w.index, offset: u((w.length - width) / 2), width: u(width), height: u(size[1]), sill: u(size[2]) };
@@ -208,12 +209,11 @@ function Editor({ id, room, unit, project }: { id: string; room: Room; unit: Uni
           {w && <>
             <Length key={`tape${w.index}`} label="Tape check: correct the whole room to this length" metres={w.length} unit={unit} onSave={(m) => save(setCheck(room, w.index, m))} />
             {room.check && <button onClick={() => save(setCheck(room, null))}>Remove the tape check</button>}
-            {w.bulge ? <p className="small">Curved, with a radius of {lengthText(w.radius!, unit)}. To change the curve, map it again on the phone.</p> : <>
-              <Length key={`len${w.index}`} label="Change only this wall" metres={w.length} unit={unit} onSave={(m) => save(setWallLength(room, w.index, m))} />
+            {w.bulge ? <p className="small">Curved, with a radius of {lengthText(w.radius!, unit)}. Lengths on it follow the curve. To change its shape, map it again on the phone.</p>
+              : <Length key={`len${w.index}`} label="Change only this wall" metres={w.length} unit={unit} onSave={(m) => save(setWallLength(room, w.index, m))} />}
               <div className="row"><button onClick={() => add('door')}>Add door</button><button onClick={() => add('window')}>Add window</button><button onClick={() => add('arch')}>Add arch</button><button onClick={() => add('niche')}>Add niche</button></div>
               {v.openings.filter((o) => o.wall === w.index).map((o) => box(o, 'openings', openingNames[o.kind]))}
               {v.niches.filter((o) => o.wall === w.index).map((o) => box(o, 'niches', 'Niche'))}
-            </>}
           </>}
         </section>
         <section>
@@ -262,6 +262,10 @@ function Editor({ id, room, unit, project }: { id: string; room: Room; unit: Uni
             </div>
           ))}
           <button onClick={addBeam}>Add beam</button>
+        </section>
+        <section>
+          <h2>Photos</h2>
+          <Photos ids={room.photos} of={room.name} onChange={(photos) => save({ ...room, photos })} />
         </section>
         <section>
           <h2>Export</h2>

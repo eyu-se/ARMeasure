@@ -33,3 +33,4 @@ label { display: grid; gap: 4px; font-size: 14px; font-weight: 600; }
 .wallhit { stroke: transparent; stroke-width: 22; cursor: pointer; fill: none; } .wallhit:hover, .wallhit.on { stroke: #b93a0a55; }
 .handle { fill: #fff; stroke: var(--accent); stroke-width: 3; cursor: grab; touch-action: none; }
 @media (max-width: 860px) { .editor { grid-template-columns: minmax(0, 1fr); } .side { border-left: 0; border-top: 1px solid var(--line); } .sheet { height: 60vh; } }
+.photos { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; } .photos img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }

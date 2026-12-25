@@ -103,7 +103,7 @@ export async function roomPdf(room: Room, project: string, unit: Unit, paper: 'A
   for (const b of v.beams) fact('Beam, width × depth', `${lengthText(b.d, unit)} × ${lengthText(b.drop, unit)}`);
   heading('How it was measured');
   fact('Tape check', room.check ? `Wall ${wallName(room.check.wall, v.walls.length)}` : 'None');
-  if (room.capture) fact('Closing gap', lengthText(room.capture.gap, unit));
+  if (room.capture?.closing) fact('Closing gap', lengthText(room.capture.gap, unit));
   if (problems(v).length) fact('Unresolved problems', String(problems(v).length));
 
   // Wall views share one scale and flow across as many pages as they need.

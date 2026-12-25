@@ -4,6 +4,7 @@ import { Alert } from 'react-native';
 import {
   areaText, ceilingSlope, fitScale, heightText, openingNames, legend, lengthText, planDrawing, problems, rename, setCheck, setWallLength, show, totals, unscale, volumeText, wallDrawing, wallName,
 } from '../../../../shared/src/index.ts';
+import { Photos } from '../../components/Photos';
 import { Conflicts } from '../../components/Conflicts';
 import { Body, Button, Buttons, Card, Field, H1, H2, LengthField, Notice, Page, Row, Sheet } from '../../components/ui';
 import { change, get, remove, useStore } from '../../lib/store';
@@ -38,7 +39,7 @@ export default function RoomScreen() {
       <Card>
         <Row label="Floor area" value={areaText(t.floor, unit)} /><Row label="Perimeter" value={lengthText(t.perimeter, unit)} /><Row label="Ceiling height" value={heightText(t, unit)} />{!!ceilingSlope(v) && <Row label="Ceiling slope" value={`${((ceilingSlope(v)! * 180) / Math.PI).toFixed(1)}°`} />}
         <Row label="Walls, less openings" value={areaText(t.wallsNet, unit)} /><Row label="Volume" value={volumeText(t.volume, unit)} />
-        {room.capture && <Row label="Closing gap" value={lengthText(room.capture.gap, unit)} />}
+        {room.capture?.closing && <Row label="Closing gap" value={lengthText(room.capture.gap, unit)} />}
       </Card>
       <H2>Walls</H2>
       <Buttons>{v.walls.map((x) => <Button key={x.index} title={wallName(x.index, n)} accessibilityLabel={`Wall ${wallName(x.index, n)}, ${lengthText(x.length, unit)}`} on={picked === x.index} onPress={() => setPicked(picked === x.index ? null : x.index)} />)}</Buttons>
@@ -56,6 +57,10 @@ export default function RoomScreen() {
         <Card key={f.id}><H2>{f.title}</H2><Body>{f.detail}</Body>
           <Button title="Remove" kind="link" accessibilityLabel={`Remove ${f.title}`} onPress={() => save({ ...room, [f.key]: ((room[f.key] ?? []) as { id: string }[]).filter((o) => o.id !== f.id) })} /></Card>
       ))}
+      <Card>
+        <H2>Photos</H2>
+        <Photos ids={room.photos} of={room.name} onChange={(photos) => save({ ...room, photos })} />
+      </Card>
       <Card>
         <H2>Room settings</H2>
         <Field label="Room name" value={name} onChangeText={(x) => { setName(x); if (x.trim() && x.trim() !== room.name) save(rename(room, x)); }} maxLength={80} />

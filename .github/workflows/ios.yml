@@ -40,3 +40,35 @@ jobs:
           xcodebuild -version
           xcodebuild -workspace "$workspace" -scheme "${workspace%.xcworkspace}" -configuration Release \
             -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecated.*minimum|BUILD|^=== " || { tail -60 build.log; exit 1; }
+      - name: Compile for a simulated iPhone
+        working-directory: mobile/ios
+        run: |
+          set -o pipefail
+          workspace=$(ls -d *.xcworkspace)
+          xcodebuild -workspace "$workspace" -scheme "${workspace%.xcworkspace}" -configuration Release \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|BUILD" || { tail -60 sim.log; exit 1; }
+      - name: Start it on a simulated iPhone
+        working-directory: mobile/ios
+        # A simulated iPhone has no camera, so this only shows that the app starts and draws its first screen.
+        run: |
+          app=$(ls -d sim/Build/Products/Release-iphonesimulator/*.app)
+          device=$(xcrun simctl list devices available | grep -m1 -E "iPhone" | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" com.bmtechnology.measurements
+          text=""
+          for i in 1 2 3 4 5 6; do
+            sleep 15
+            xcrun simctl io "$device" screenshot "$RUNNER_TEMP/iphone.png"
+            text=$(swift ../../.github/scripts/read-screen.swift "$RUNNER_TEMP/iphone.png")
+            case "$text" in *"Create project"*) break ;; esac
+          done
+          echo "::notice title=Text on the iPhone screen::$text"
+          case "$text" in *"Create project"*) ;; *) echo "::error::The first screen did not appear"; exit 1 ;; esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-screenshot
+          path: ${{ runner.temp }}/iphone.png
+          if-no-files-found: ignore

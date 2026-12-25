@@ -6,6 +6,7 @@ import * as D from '../src/drawing.ts';
 import * as S from '../src/sync.ts';
 import * as C from '../src/ceiling.ts';
 import * as X from '../src/exports.ts';
+import * as R from '../src/roomplan.ts';
 import { writeFileSync } from 'node:fs';
 import type { P2, V3 } from '../src/geometry.ts';
 
@@ -119,7 +120,8 @@ test('problems are reported', () => {
   const v = (o: Partial<M.Room>) => M.problems(M.show(living(o))).join(' ');
   assert.match(v({ corners: [[0, 0], [5.2, 4], [5.2, 0], [4, 4], [0, 4]], bulges: [0, 0, 0, 0, 0] }), /cross/);
   assert.match(v({ openings: [{ id: 'x', kind: 'door', wall: 1, offset: 2.5, width: 0.9, height: 2.1, sill: 0 }] }), /past the end/);
-  assert.match(v({ openings: [{ id: 'x', kind: 'door', wall: 2, offset: 0.1, width: 0.9, height: 2.1, sill: 0 }] }), /curved/);
+  assert.match(v({ openings: [{ id: 'x', kind: 'door', wall: 2, offset: 1.2, width: 0.9, height: 2.1, sill: 0 }] }), /past the end/);
+  assert.equal(v({ openings: [{ id: 'x', kind: 'door', wall: 2, offset: 0.1, width: 0.9, height: 2.1, sill: 0 }] }), '');
   assert.match(v({ openings: [{ id: 'x', kind: 'door', wall: 0, offset: 1, width: 1, height: 2.1, sill: 0 }] }), /overlap/);
 });
 
@@ -216,9 +218,102 @@ test('too-tall openings are found under a slope, and old rooms still load', () =
   for (const bad of [{ beams: [{ id: 'b' }] }, { ceiling: { heights: [1], spots: [] } }, { ceiling: { heights: [2, 2, 2, 2, NaN], spots: [] } }, { openings: [{ ...full().openings[2], rise: 9 }] }, { openings: [{ ...door, kind: 'toString' }] }]) assert.ok(M.invalid('room', full(bad as Partial<M.Room>)));
 });
 
+/** Openings and a niche on curved walls: one bending outwards, one bending into the room. */
+const round = (): M.Room => living({
+  corners: [[0, 0], [5.2, 0], [5.2, 2.8], [4, 4], [0, 4]], bulges: [-0.15, 0, Math.tan(Math.PI / 8), 0, 0],
+  openings: [{ id: 'd', kind: 'door', wall: 2, offset: 0.1, width: 0.8, height: 2.1, sill: 0 }, { id: 'w', kind: 'window', wall: 0, offset: 0.5, width: 1.5, height: 1.2, sill: 0.9 }],
+  niches: [{ id: 'n', wall: 2, offset: 1.1, width: 0.6, height: 2.8, sill: 0, depth: 0.3 }, { id: 'm', wall: 0, offset: 3, width: 1, height: 1, sill: 0, depth: 0.25 }],
+});
+
+test('openings and niches follow curved walls', () => {
+  const v = M.show(round()), t = M.totals(v);
+  assert.deepEqual(M.problems(v), []);
+  // An outward curve makes the back of a niche longer, an inward one shorter.
+  near(M.nicheSize(v, v.niches[0]).back, 0.6 * 1.5 / 1.2); assert.ok(M.nicheSize(v, v.niches[1]).back < 1);
+  near(Math.abs(G.signedArea(M.outline(v))), t.floor, 0.03);
+  near(partArea(v, 'Walls'), t.wallsNet, 0.05);
+  const loop = M.outline(v), around = loop.reduce((s, p, i) => s + G.dist(p, loop[(i + 1) % loop.length]), 0);
+  near(around, t.perimeter, 0.01);
+  for (const r of X.wallRuns(v)) assert.ok(r.points.length > 1);
+});
+
+test('aiming at a curved wall, from inside and outside the curve', () => {
+  for (const [a, b, g] of [[[5.2, 2.8], [4, 4], Math.tan(Math.PI / 8)], [[0, 0], [5.2, 0], -0.15], [[0, 0], [2, 0], 1.4]] as [P2, P2, number][]) {
+    const l = G.arcOf(a, b, g).length;
+    for (const f of [0.02, 0.3, 0.7, 0.98]) {
+      const { p, dir } = G.alongWall(a, b, g, l * f), n: P2 = [dir[1], -dir[0]];
+      near(G.distToSegment(p, p, p), 0);
+      const pos: V3 = [p[0] + n[0] * -Math.sign(g) * 0.7 + dir[0] * 0.2, 0.1, p[1] + n[1] * -Math.sign(g) * 0.7 + dir[1] * 0.2];
+      const hit = G.curvedWallPoint(pos, aim(pos, [p[0], 1.2 - 1.4, p[1]]), -1.4, a, b, g)!;
+      near(hit.along, l * f, 1e-6); near(hit.up, 1.2, 1e-6);
+    }
+  }
+  assert.equal(G.curvedWallPoint([4, 0, 2.8], [-1, 0, 0], -1.4, [5.2, 2.8], [4, 4], Math.tan(Math.PI / 8)), null, 'facing away');
+});
+
+// ---------- iPhone Pro scans ----------
+let ids = 0;
+const nextId = () => `id-${++ids}`;
+/** Describes a room the way RoomPlan does: loose walls in any order and direction, slightly off. */
+function pretendScan(v: M.Shown, o: { noise?: number; skip?: number[]; curveAt?: 'wall' | 'centre'; floorY?: number } = {}): R.Scan {
+  let seed = 7;
+  const wobble = () => { seed = (seed * 16807) % 2147483647; return ((seed / 2147483647) - 0.5) * 2 * (o.noise ?? 0); }, y = o.floorY ?? -1.4;
+  const place = (p: P2, up: number, d: P2) => [d[0], 0, d[1], 0, 0, 1, 0, 0, -d[1], 0, d[0], 0, p[0] + wobble(), y + up, p[1] + wobble(), 1];
+  const walls = v.walls.filter((w) => !o.skip?.includes(w.index)).map((w) => {
+    const back = w.index % 2 ? -1 : 1, dir = M.wallAxes(v, w.index).u.map((x) => x * back) as P2, mid = M.onWall(v, w.index, w.length / 2), arc = G.arcOf(w.a, w.b, w.bulge);
+    const prof = M.profileOf(v, w.index), H = Math.max(...prof.map((p) => p[1])), sloped = prof.some((p) => Math.abs(p[1] - H) > 0.001);
+    return { id: `w${w.index}`, m: place(w.bulge && o.curveAt === 'centre' ? arc.centre : mid, H / 2, dir), size: [w.length, H] as [number, number], curve: w.bulge ? { radius: w.radius!, sweep: w.sweep } : null,
+      polygon: sloped ? [[-w.length / 2, -H / 2, 0], ...(back > 0 ? prof : [...prof].reverse()).map(([x, h]): V3 => [(x - w.length / 2) * back, h - H / 2, 0]), [w.length / 2, -H / 2, 0]] as V3[] : [] };
+  });
+  const holes = v.openings.filter((h) => !o.skip?.includes(h.wall)).map((h, i) => ({ id: `h${i}`, kind: h.kind === 'arch' ? 'opening' as const : h.kind, parent: i % 2 ? null : `w${h.wall}`, size: [h.width, h.height] as [number, number],
+    m: place(M.onWall(v, h.wall, h.offset + h.width / 2), h.sill + h.height / 2, M.wallAxes(v, h.wall, h.offset + h.width / 2).u) }));
+  return { walls: walls.sort((a, b) => (a.id < b.id ? 1 : -1)).sort((a, b) => a.size[0] - b.size[0]), holes };
+}
+const asRoom = (s: R.Scanned) => M.show(living({ ...s, niches: [], columns: [] }));
+
+test('a scan becomes the same room, wherever the curve is reported from', () => {
+  const real = M.show(living({ niches: [] })), t = M.totals(real);
+  for (const curveAt of ['wall', 'centre'] as const) {
+    const s = R.fromScan(pretendScan(real, { curveAt }), nextId)!, v = asRoom(s), got = M.totals(v);
+    for (const k of ['floor', 'perimeter', 'wallsNet', 'volume', 'high'] as const) near(got[k], t[k], 1e-6);
+    assert.equal(s.ceiling, null);
+    assert.deepEqual(M.problems(v), []);
+    const win = v.openings.find((o) => o.kind === 'window')!;
+    near(win.sill, 0.9); near(win.width, 1.6); near(v.walls[win.wall].length, 2.8);
+    assert.equal(M.invalid('room', living({ ...s, niches: [] })), null);
+  }
+});
+
+test('a wobbly scan still closes, in awkward shapes too', () => {
+  const L: P2[] = [[0, 0], [5.2, 0], [5.2, 2.5], [3.2, 2.5], [3.2, 4], [0, 4]];
+  const real = M.show(living({ corners: L, bulges: L.map(() => 0), niches: [], openings: [{ id: 'd', kind: 'arch', wall: 3, offset: 0.3, width: 0.9, height: 2.1, sill: 0 }] }));
+  const s = R.fromScan(pretendScan(real, { noise: 0.03 }), nextId)!, v = asRoom(s);
+  assert.deepEqual([v.corners.length, s.notes], [6, []]);
+  near(M.totals(v).floor, 17.8, 0.5);
+  assert.equal(v.openings[0].kind, 'arch'); near(v.walls[v.openings[0].wall].length, 1.5, 0.1);
+});
+
+test('sloped walls in a scan become a sloped ceiling with its ridge', () => {
+  const real = M.show(living({ corners: [[0, 0], [6, 0], [6, 4], [0, 4]], bulges: [0, 0, 0, 0], openings: [], niches: [], ceiling: { heights: [2, 2, 2, 2], spots: [{ id: 'a', x: 6, z: 2, h: 3 }, { id: 'b', x: 0, z: 2, h: 3 }] } }));
+  const v = asRoom(R.fromScan(pretendScan(real), nextId)!);
+  near(M.totals(v).volume, 60, 1e-6); near(M.heightAt(v, [3, 2]), 3);
+});
+
+test('a scan with a wall missing is closed and says so, and rubbish is refused', () => {
+  const box = M.show(living({ corners: [[0, 0], [5, 0], [5, 4], [0, 4]], bulges: [0, 0, 0, 0], niches: [], openings: [] }));
+  const s = R.fromScan(pretendScan(box, { skip: [2] }), nextId)!;
+  near(M.totals(asRoom(s)).floor, 20, 1e-6); assert.match(s.notes.join(), /did not go all the way round/);
+  const extra = pretendScan(box);
+  extra.walls.push({ ...extra.walls[0], id: 'far', m: extra.walls[0].m.map((x, i) => (i === 12 ? 30 : x)) });
+  assert.match(R.fromScan(extra, nextId)!.notes.join(), /1 wall was left out/);
+  assert.equal(R.fromScan({ walls: [], holes: [] }, nextId), null);
+  for (const bad of ['', '{}', 'null', '{"walls":[{"id":"a","m":[1],"size":[1,2],"polygon":[]}],"holes":[]}']) assert.equal(R.readScan(bad), null);
+  assert.ok(R.readScan(JSON.stringify(extra)));
+});
+
 test('DXF and GLB are written for checking by other tools', () => {
   const dir = process.env.EXPORT_DIR;
-  for (const [name, r] of [['living', living()], ['full', full({ name: 'ቦሌ %%c "room"' })]] as const) {
+  for (const [name, r] of [['living', living()], ['full', full({ name: 'ቦሌ %%c "room"' })], ['round', round()]] as const) {
     const v = M.show(r), file = X.roomDxf(v, 'm'), dxf = Buffer.from(file).toString('latin1'), glb = X.roomGlb(v);
     assert.match(dxf, /^0\r\nSECTION/); assert.ok(!/[\x80-\x9f]|NaN|undefined|Infinity/.test(dxf));
     assert.equal(new DataView(glb.buffer).getUint32(8, true), glb.length);
@@ -249,6 +344,8 @@ test('documents from outside are checked', () => {
   for (const b of bad) assert.ok(M.invalid('room', b), JSON.stringify(b)?.slice(0, 80));
   assert.ok(M.invalid('measurement', { projectId: 'p', name: 'A', createdAt: 'x', tool: 'constructor', points: [], values: {} }));
   assert.ok(M.invalid('constructor', living()));
+  assert.equal(M.invalid('room', living({ photos: ['photo-0001'] })), null);
+  for (const photos of [['../../x'], [1], Array(11).fill('photo-0001')]) assert.ok(M.invalid('room', living({ photos } as Partial<M.Room>)));
 });
 
 // ---------- Sync ----------

@@ -1,4 +1,4 @@
-import { arcOf, crossesItself, dist, dist3, distToSegment, parseNumber, signedArea, type P2, type V3 } from './geometry.ts';
+import { alongWall, arcOf, crossesItself, dist, dist3, distToSegment, parseNumber, signedArea, stretch, type P2, type V3 } from './geometry.ts';
 import { archStops, buildCeiling, heightOn, meshHeight, meshVolume, openingArea, slopeOf, topAt, triangulate, type Ceiling, type Mesh, type Profile } from './ceiling.ts';
 
 // ---------- What is stored ----------
@@ -39,12 +39,15 @@ export type Room = {
   check: { wall: number; tape: number; camera: number } | null;
   /** Walls whose length was typed in from a tape. */
   taped: number[];
+  /** Ids of pictures. The pictures themselves are stored separately. */
+  photos?: string[];
   /** Exactly what was tapped, never edited. */
   capture: { corners: P2[]; closing: P2 | null; gap: number; curves: P2[][]; device: string } | null;
 };
 
 export type Tool = 'distance' | 'height' | 'depth' | 'area' | 'curve';
-export type Measurement = { projectId: string; name: string; tool: Tool; points: V3[]; values: Record<string, number>; createdAt: string };
+export type Measurement = { projectId: string; name: string; tool: Tool; points: V3[]; values: Record<string, number>; createdAt: string; photos?: string[] };
+export const MAX_PHOTOS = 10;
 
 export type Docs = { project: Project; room: Room; measurement: Measurement };
 export type Kind = keyof Docs;
@@ -89,17 +92,26 @@ export function show(r: Room): Shown {
   };
 }
 
-/** Unit vectors along a straight wall and out of the room. */
-export function wallAxes(v: Shown, i: number): { u: P2; out: P2 } {
-  const w = v.walls[i], l = w.chord || 1;
-  const u: P2 = [(w.b[0] - w.a[0]) / l, (w.b[1] - w.a[1]) / l];
+/** Unit vectors along a wall and out of the room. On a curved wall they depend on the place. */
+export function wallAxes(v: Shown, i: number, along?: number): { u: P2; out: P2 } {
+  const w = v.walls[i], u = alongWall(w.a, w.b, w.bulge, along ?? w.length / 2).dir;
   return { u, out: [u[1] * v.outwards, -u[0] * v.outwards] };
 }
 
 export const onWall = (v: Shown, i: number, along: number, out = 0): P2 => {
-  const { a } = v.walls[i], x = wallAxes(v, i);
-  return [a[0] + x.u[0] * along + x.out[0] * out, a[1] + x.u[1] * along + x.out[1] * out];
+  const w = v.walls[i];
+  return alongWall(w.a, w.b, w.bulge, along, out * v.outwards).p;
 };
+/** Points from one place on a wall to another, `out` metres behind its face. */
+export const alongFace = (v: Shown, i: number, from: number, to: number, out = 0): P2[] => {
+  const w = v.walls[i];
+  return stretch(w.a, w.b, w.bulge, from, to, out * v.outwards);
+};
+/** Floor space of a niche and the length of its back wall. On a curved wall the back is longer or shorter than the front. */
+export function nicheSize(v: Shown, n: Niche): { area: number; back: number } {
+  const w = v.walls[n.wall], grow = w?.radius ? (Math.sign(w.bulge) * v.outwards * n.depth) / w.radius : 0;
+  return { area: n.width * n.depth * (1 + grow / 2), back: n.width * (1 + grow) };
+}
 
 export function columnCorners(c: Column): P2[] {
   const cos = Math.cos(c.angle), sin = Math.sin(c.angle);
@@ -123,12 +135,15 @@ export const ceilingSlope = (v: Shown): number | null => (v.roof ? slopeOf(v.roo
 export function outline(v: Shown): P2[] {
   const out: P2[] = [];
   for (const w of v.walls) {
-    if (w.bulge) { out.push(...w.points.slice(0, -1)); continue; }
-    out.push(w.a);
+    let at = 0;
+    const face = (to: number) => { out.push(...(w.bulge ? alongFace(v, w.index, at, to) : [onWall(v, w.index, at)]).slice(0, w.bulge ? -1 : 1)); };
     for (const c of v.niches.filter((x) => x.wall === w.index && x.sill < 0.01).sort((p, q) => p.offset - q.offset)) {
       const e = c.offset + c.width;
-      out.push(onWall(v, w.index, c.offset), onWall(v, w.index, c.offset, c.depth), onWall(v, w.index, e, c.depth), onWall(v, w.index, e));
+      if (c.offset > at + 1e-6 || !w.bulge) face(c.offset);
+      out.push(onWall(v, w.index, c.offset), ...alongFace(v, w.index, c.offset, e, c.depth));
+      at = e;
     }
+    if (at < w.length - 1e-6) face(w.length);
   }
   return out;
 }
@@ -146,9 +161,10 @@ export function totals(v: Shown): Totals {
   for (const c of v.columns) { floor -= c.w * c.d; volume -= c.w * c.d * heightAt(v, [c.x, c.z]); }
   for (const b of v.beams) volume -= b.w * b.d * b.drop;
   for (const n of v.niches) {
-    if (n.sill < 0.01) { floor += n.width * n.depth; perimeter += 2 * n.depth; }
-    wallsNet += 2 * n.depth * n.height;
-    volume += n.width * n.depth * n.height;
+    const { area, back } = nicheSize(v, n), round = 2 * n.depth + back - n.width;
+    if (n.sill < 0.01) { floor += area; perimeter += round; }
+    wallsNet += round * n.height;
+    volume += area * n.height;
   }
   for (const o of v.openings) wallsNet -= openingArea(o);
   return { floor, perimeter, low, high, wallsNet, volume };
@@ -162,7 +178,8 @@ export function problems(v: Shown): string[] {
   const items = [...v.openings.map((o) => ({ ...o, label: o.kind })), ...v.niches.map((o) => ({ ...o, label: 'niche' }))];
   for (const o of items) {
     const w = v.walls[o.wall];
-    if (!w || w.bulge) { out.push(`A ${o.label} is on a curved wall, which isn't supported yet.`); continue; }
+    if (!w) continue;
+    if ('depth' in o && w.radius && Math.sign(w.bulge) !== v.outwards && o.depth > w.radius * 0.95) out.push('A niche is too deep for the curve of its wall.');
     if (o.offset < -eps || o.offset + o.width > w.length + eps) out.push(`A ${o.label} runs past the end of wall ${wallName(o.wall, v.walls.length)}.`);
     if (archStops(o).some((x) => topAt(o, x) > heightOn(profileOf(v, o.wall), x) + eps)) out.push(`A ${o.label} on wall ${wallName(o.wall, v.walls.length)} is taller than the wall there.`);
   }
@@ -283,6 +300,7 @@ export function invalid(kind: string, d: unknown): string | null {
     return ['measurements', 'model'].includes(d.type) && ['m', 'cm', 'ft'].includes(d.unit) ? null : 'project fields';
   }
   if (!str(d.projectId, 64)) return 'projectId';
+  if (d.photos !== undefined && !list(d.photos, MAX_PHOTOS, (p) => str(p, 64) && /^[\w-]{8,64}$/.test(p))) return 'photos';
   if (kind === 'measurement') {
     if (!Object.hasOwn(measurementFields, d.tool)) return 'tool';
     if (!list(d.points, 100, (p) => pt(p, 3))) return 'points';
@@ -325,7 +343,7 @@ export function solids(v: Shown): Part[] {
 
   for (const w of v.walls) {
     const profile = profileOf(v, w.index), ceil = (x: number) => heightOn(profile, x);
-    const holes = w.bulge ? [] : [...v.openings, ...v.niches].filter((o) => o.wall === w.index);
+    const holes = [...v.openings, ...v.niches].filter((o) => o.wall === w.index);
     // Cut the wall into upright strips, so that every edge inside a strip is straight.
     let run = 0;
     const bends = w.points.map((p, i) => { run += i ? dist(w.points[i - 1], p) : 0; return run; });
@@ -353,12 +371,15 @@ export function solids(v: Shown): Part[] {
     }
   }
   for (const n of v.niches) {
-    if (!v.walls[n.wall] || v.walls[n.wall].bulge) continue;
+    if (!v.walls[n.wall]) continue;
     const e = n.offset + n.width, y0 = n.sill, y1 = n.sill + n.height;
-    const [a, b, c, d] = [onWall(v, n.wall, n.offset), onWall(v, n.wall, n.offset, n.depth), onWall(v, n.wall, e, n.depth), onWall(v, n.wall, e)];
-    for (const [p, q] of [[a, b], [b, c], [c, d]]) { quad(walls, flat(p, y0), flat(q, y0), flat(q, y1), flat(p, y1)); walls.edges.push([flat(p, y0), flat(q, y0)], [flat(p, y1), flat(q, y1)], [flat(q, y0), flat(q, y1)]); }
-    quad(ceiling, flat(a, y1), flat(b, y1), flat(c, y1), flat(d, y1));
-    quad(floor, flat(a, y0), flat(b, y0), flat(c, y0), flat(d, y0));
+    const front = alongFace(v, n.wall, n.offset, e), rear = alongFace(v, n.wall, n.offset, e, n.depth), sides: [P2, P2][] = [[front[0], rear[0]], [rear[rear.length - 1], front[front.length - 1]]];
+    rear.slice(1).forEach((q, i) => sides.push([rear[i], q]));
+    for (const [p, q] of sides) { quad(walls, flat(p, y0), flat(q, y0), flat(q, y1), flat(p, y1)); walls.edges.push([flat(p, y0), flat(q, y0)], [flat(p, y1), flat(q, y1)], [flat(q, y0), flat(q, y1)]); }
+    rear.slice(1).forEach((q, i) => {
+      quad(ceiling, flat(front[i], y1), flat(rear[i], y1), flat(q, y1), flat(front[i + 1], y1));
+      quad(floor, flat(front[i], y0), flat(rear[i], y0), flat(q, y0), flat(front[i + 1], y0));
+    });
   }
   const base = v.walls.flatMap((w) => w.points.slice(0, -1)).map((p) => flat(p, 0)), pick = (pts: V3[]) => (t: [number, number, number]): Triangle => [pts[t[0]], pts[t[1]], pts[t[2]]];
   const cut = triangulate(base);

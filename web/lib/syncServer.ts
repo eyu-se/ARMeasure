@@ -39,6 +39,12 @@ export async function sync(userId: string, b: Record<string, unknown>): Promise<
         [userId, x.id, x.kind, deleted ? '{}' : JSON.stringify(x.doc), deleted, rev]);
       reply.saved.push({ id: x.id, rev });
     }
+    if (reply.saved.length) {
+      const used = `exists (select 1 from items i where i.user_id = p.user_id and not i.deleted and i.doc->'photos' ? p.id)`;
+      await c.query(`update photos p set loose_since = null where user_id = $1 and loose_since is not null and ${used}`, [userId]);
+      await c.query(`update photos p set loose_since = now() where user_id = $1 and loose_since is null and not ${used}`, [userId]);
+      await c.query(`delete from photos where user_id = $1 and loose_since < now() - interval '7 days'`, [userId]);
+    }
     await c.query('update users set rev = $2 where id = $1', [userId, rev]);
     const { rows } = await c.query<Row>(`select ${columns} from items where user_id = $1 and rev > $2 order by rev limit ${PAGE + 1}`, [userId, since]);
     reply.more = rows.length > PAGE;

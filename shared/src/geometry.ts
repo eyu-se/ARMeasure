@@ -110,6 +110,43 @@ export function arcOf(a: P2, b: P2, bulge: number): Arc {
   return { radius, sweep, length: radius * sweep, chord, centre, points };
 }
 
+/**
+ * A place on a wall, `along` metres from a and `off` metres to the side a positive bulge leans to,
+ * with the direction the wall runs in there. Works for straight and curved walls.
+ */
+export function alongWall(a: P2, b: P2, bulge: number, along: number, off = 0): { p: P2; dir: P2 } {
+  const arc = arcOf(a, b, bulge);
+  if (!arc.sweep) {
+    const l = arc.chord || 1, dir: P2 = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    return { p: [a[0] + dir[0] * along + dir[1] * off, a[1] + dir[1] * along - dir[0] * off], dir };
+  }
+  const sign = Math.sign(bulge), { centre: c, radius } = arc, t = Math.atan2(a[1] - c[1], a[0] - c[0]) + (sign * along) / radius, r = radius + sign * off;
+  return { p: [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)], dir: [-Math.sin(t) * sign, Math.cos(t) * sign] };
+}
+/** Points from one place on a wall to another, following its curve. */
+export function stretch(a: P2, b: P2, bulge: number, from: number, to: number, off = 0): P2[] {
+  const { sweep, radius } = arcOf(a, b, bulge), n = sweep ? Math.max(2, Math.ceil(Math.abs(to - from) / radius / 0.07)) : 1;
+  return Array.from({ length: n + 1 }, (_, i) => alongWall(a, b, bulge, from + ((to - from) * i) / n, off).p);
+}
+/** Where the line of sight meets a curved wall: the nearest place on the arc in front of the phone. */
+export function curvedWallPoint(pos: V3, fwd: V3, floorY: number, a: P2, b: P2, bulge: number): { along: number; up: number; t: number } | null {
+  const { centre: c, radius, length } = arcOf(a, b, bulge), sign = Math.sign(bulge);
+  const h2 = fwd[0] ** 2 + fwd[2] ** 2, ox = pos[0] - c[0], oz = pos[2] - c[1];
+  const half = (ox * fwd[0] + oz * fwd[2]) / h2, root = half * half - (ox * ox + oz * oz - radius * radius) / h2;
+  if (h2 < 1e-6 || root < 0) return null;
+  const start = Math.atan2(a[1] - c[1], a[0] - c[0]);
+  for (const t of [-half - Math.sqrt(root), -half + Math.sqrt(root)]) {
+    if (t <= 0.05 || t > 2 * MAX_REACH) continue;
+    const x = ox + fwd[0] * t, z = oz + fwd[2] * t;
+    // Looking almost along the wall there, a tiny tilt moves the point a long way.
+    if (Math.abs(x * fwd[0] + z * fwd[2]) / (radius * Math.sqrt(h2)) < 0.05) continue;
+    let along = (sign * (Math.atan2(z, x) - start) + 4 * Math.PI) % (2 * Math.PI) * radius;
+    if (along > length + 0.1 && along > 2 * Math.PI * radius - 0.1) along -= 2 * Math.PI * radius;
+    if (along >= -0.1 && along <= length + 0.1) return { along, up: pos[1] + fwd[1] * t - floorY, t };
+  }
+  return null;
+}
+
 /** Best arc from a to b through the tapped points, and how far the worst point is from it. */
 export function fitArc(a: P2, b: P2, through: P2[]): { bulge: number; miss: number } {
   const c = dist(a, b);

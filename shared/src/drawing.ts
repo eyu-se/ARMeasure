@@ -1,6 +1,6 @@
 import type { P2 } from './geometry.ts';
 import { archStops, heightOn, topAt } from './ceiling.ts';
-import { areaText, columnCorners, formatLength, heightText, lengthText, onWall, openingNames, outline, profileOf, totals, wallAxes, wallName, type Shown, type Unit } from './model.ts';
+import { alongFace, areaText, columnCorners, formatLength, heightText, lengthText, onWall, openingNames, outline, profileOf, totals, wallAxes, wallName, type Shown, type Unit } from './model.ts';
 
 // One drawing, three outputs: the web page, the phone screen and the PDF all paint these shapes.
 // Coordinates are page units with y down. The caller picks `s`, the page units per metre.
@@ -74,24 +74,25 @@ export function planDrawing(v: Shown, st: Style): Drawing {
   sheet.layer = 'FEATURES';
   for (const n of v.niches.filter((x) => x.sill >= 0.01)) { // above the floor, so shown dashed
     const e = n.offset + n.width;
-    sheet.line([onWall(v, n.wall, n.offset), onWall(v, n.wall, n.offset, n.depth), onWall(v, n.wall, e, n.depth), onWall(v, n.wall, e)].map(at), t * 0.12, 'ink', { dash: true });
+    if (!v.walls[n.wall]) continue;
+    sheet.line([onWall(v, n.wall, n.offset), ...alongFace(v, n.wall, n.offset, e, n.depth), onWall(v, n.wall, e)].map(at), t * 0.12, 'ink', { dash: true });
   }
   sheet.layer = 'OPENINGS';
   for (const o of v.openings) {
-    if (!v.walls[o.wall] || v.walls[o.wall].bulge) continue;
+    if (!v.walls[o.wall]) continue;
+    const face = (off: number) => alongFace(v, o.wall, o.offset, o.offset + o.width, off / s).map(at);
     const a = onWall(v, o.wall, o.offset), b = onWall(v, o.wall, o.offset + o.width);
-    sheet.line([at(a), at(b)], wallW * 1.5, 'paper');
+    sheet.line(face(0), wallW * 1.5, 'paper');
     if (o.kind === 'window') {
-      const { out } = wallAxes(v, o.wall), d = wallW * 0.5;
-      for (const q of [-d, 0, d]) sheet.line([a, b].map((p): P2 => [p[0] * s + out[0] * q, p[1] * s + out[1] * q]), t * 0.1, 'ink');
+      for (const q of [-0.5, 0, 0.5]) sheet.line(face(q * wallW), t * 0.1, 'ink');
     } else if (o.kind === 'arch') { // open passage: dashed lines show the arch above
-      const { out } = wallAxes(v, o.wall), d = wallW * 0.5;
-      for (const q of [-d, d]) sheet.line([a, b].map((p): P2 => [p[0] * s + out[0] * q, p[1] * s + out[1] * q]), t * 0.1, 'ink', { dash: true });
+      for (const q of [-0.5, 0.5]) sheet.line(face(q * wallW), t * 0.1, 'ink', { dash: true });
     } else {
-      const { u, out } = wallAxes(v, o.wall);
+      // The leaf is flat, so on a curved wall it is as wide as the straight line across the opening.
+      const leaf = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u: P2 = [(b[0] - a[0]) / leaf, (b[1] - a[1]) / leaf], out: P2 = [u[1] * v.outwards, -u[0] * v.outwards];
       const swing = Array.from({ length: 13 }, (_, i): P2 => {
         const r = (i / 12) * (Math.PI / 2);
-        return at([a[0] + o.width * (u[0] * Math.cos(r) - out[0] * Math.sin(r)), a[1] + o.width * (u[1] * Math.cos(r) - out[1] * Math.sin(r))]);
+        return at([a[0] + leaf * (u[0] * Math.cos(r) - out[0] * Math.sin(r)), a[1] + leaf * (u[1] * Math.cos(r) - out[1] * Math.sin(r))]);
       });
       sheet.line([at(a), swing[12]], t * 0.16, 'ink');
       sheet.line(swing, t * 0.08, 'ink');
@@ -137,14 +138,18 @@ export function planDrawing(v: Shown, st: Style): Drawing {
   for (const w of v.walls) {
     const m = mark[w.source];
     if (w.bulge) {
-      const mid = w.points[w.points.length >> 1], away = Math.sign(w.bulge);
-      const n: P2 = [((w.b[1] - w.a[1]) / w.chord) * away, (-(w.b[0] - w.a[0]) / w.chord) * away];
-      // Keep the label outside the room whichever way the wall bends.
-      const side = away === v.outwards ? 1 : -1;
-      const p: P2 = [mid[0] * s + n[0] * side * t * 2.2, mid[1] * s + n[1] * side * t * 2.2];
-      sheet.line([at(mid), p], t * 0.08, 'dim');
-      const anchor = n[0] * side > 0.3 ? 'start' : n[0] * side < -0.3 ? 'end' : 'middle';
-      const drop = n[1] * side < -0.3 ? -t * 1.3 : t * 0.4;
+      // Pieces between openings are labelled just outside the wall, and the whole curve further out.
+      const cuts = stops(v, w.index), many = cuts.length > 2, recess = Math.max(0, ...v.niches.filter((q) => q.wall === w.index).map((q) => q.depth)) * s;
+      const out = (along: number, off: number): P2 => { const q = onWall(v, w.index, along), x = wallAxes(v, w.index, along).out; return [q[0] * s + x[0] * off, q[1] * s + x[1] * off]; };
+      if (many) cuts.forEach((c, j) => {
+        sheet.line([out(c, recess + t * 0.5), out(c, recess + t * 1.1)], t * 0.08, 'dim');
+        if (j) sheet.text(out((c + cuts[j - 1]) / 2, recess + t * 1.5), formatLength(c - cuts[j - 1], unit), t * 0.8);
+      });
+      const mid = onWall(v, w.index, w.length / 2), n = wallAxes(v, w.index).out;
+      const p = out(w.length / 2, recess + t * (many ? 3.4 : 2.2));
+      sheet.line([many ? out(w.length / 2, recess + t * 2.2) : at(mid), p], t * 0.08, 'dim');
+      const anchor = n[0] > 0.3 ? 'start' : n[0] < -0.3 ? 'end' : 'middle';
+      const drop = n[1] < -0.3 ? -t * 1.3 : t * 0.4;
       sheet.text([p[0], p[1] + drop], `Curve ${formatLength(w.length, unit)}${m}`, t, { anchor });
       sheet.text([p[0], p[1] + drop + t * 1.25], `R ${formatLength(w.radius!, unit)}`, t, { anchor });
       continue;
@@ -163,8 +168,8 @@ export function planDrawing(v: Shown, st: Style): Drawing {
     sheet.dim(place(0, last), place(w.length, last), out, formatLength(w.length, unit) + m, t);
   }
   for (const n of v.niches) {
-    if (!v.walls[n.wall] || v.walls[n.wall].bulge) continue;
-    const { u } = wallAxes(v, n.wall), x = n.offset + n.width, g = t * 0.9 / s;
+    if (!v.walls[n.wall]) continue;
+    const x = n.offset + n.width, { u } = wallAxes(v, n.wall, x), g = t * 0.9 / s;
     sheet.dim(at(onWall(v, n.wall, x + g)), at(onWall(v, n.wall, x + g, n.depth)), u, formatLength(n.depth, unit), t * 0.85);
   }
   if (st.numbers) v.corners.forEach((c, i) => sheet.dot(at(c), t * 0.72, String(i + 1)));
@@ -210,7 +215,7 @@ export function wallDrawing(v: Shown, i: number, st: Style): Drawing {
   const flip = v.outwards === -1;
   const X = (along: number) => (flip ? w.length - along : along) * s, Y = (up: number) => H - up * s;
   sheet.line([[X(0), H], ...profile.map(([x, h]): P2 => [X(x), Y(h)]), [X(w.length), H]], t * 0.3, 'ink', { closed: true, fill: 'paper' });
-  const items = w.bulge ? [] : [...v.openings, ...v.niches].filter((o) => o.wall === i);
+  const items = [...v.openings, ...v.niches].filter((o) => o.wall === i);
   for (const o of items) {
     const niche = 'depth' in o, rise = niche ? 0 : o.rise ?? 0, x = X(o.offset + o.width / 2), y0 = Y(o.sill + o.height), y1 = Y(o.sill);
     sheet.layer = niche ? 'FEATURES' : 'OPENINGS';
@@ -221,7 +226,7 @@ export function wallDrawing(v: Shown, i: number, st: Style): Drawing {
     if (rise) sheet.dim([X(o.offset + o.width * 0.04), y1], [X(o.offset + o.width * 0.04), Y(topAt(o, o.offset))], [flip ? -1 : 1, 0], formatLength(o.height - rise, unit), t * 0.8);
     if (o.sill > 0.01) sheet.dim([x, y1], [x, H], [1, 0], formatLength(o.sill, unit), t * 0.85);
   }
-  const cuts = w.bulge ? [0, w.length] : stops(v, i);
+  const cuts = stops(v, i);
   if (cuts.length > 2) for (let j = 1; j < cuts.length; j++) {
     const [a, b] = [X(cuts[j - 1]), X(cuts[j])].sort((p, q) => p - q);
     sheet.dim([a, H + t * 1.6], [b, H + t * 1.6], [0, 1], formatLength(cuts[j] - cuts[j - 1], unit), t * 0.9);

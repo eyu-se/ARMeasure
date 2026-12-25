@@ -1,11 +1,11 @@
 import nodemailer from 'nodemailer';
 import { HttpError } from './http.ts';
 
-const ready = () => process.env.SMTP_URL && process.env.MAIL_FROM && process.env.APP_URL;
+export const mailReady = () => !!(process.env.SMTP_URL && process.env.MAIL_FROM && process.env.APP_URL);
 
 /** The public address for links in emails. It comes from the settings, never from the request, which can be faked. */
 export function appUrl(): string {
-  if (!ready()) throw new HttpError(503, 'Password reset by email is not set up on this server. Contact the person who runs it.');
+  if (!mailReady()) throw new HttpError(503, 'Password reset by email is not set up on this server. Contact the person who runs it.');
   return process.env.APP_URL!.replace(/\/+$/, '');
 }
 

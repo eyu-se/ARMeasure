@@ -20,17 +20,19 @@ export function wallRuns(v: Shown): { points: Vertex[]; closed: boolean }[] {
   const runs: Vertex[][] = [[]];
   const add = (p: P2, bulge = 0) => runs[runs.length - 1].push({ p, bulge });
   for (const w of v.walls) {
-    add(w.a, w.bulge);
-    if (w.bulge) continue;
+    // The bulge of part of an arc depends only on how long that part is.
+    const bend = (from: number, to: number) => (w.radius ? Math.sign(w.bulge) * Math.tan((to - from) / w.radius / 4) : 0);
     const at = (x: number, out = 0) => onWall(v, w.index, x, out);
     const marks = [
       ...v.openings.filter((o) => o.wall === w.index && o.sill < 0.01 || o.wall === w.index && o.kind === 'window').map((o) => ({ from: o.offset, to: o.offset + o.width, depth: 0 })),
       ...v.niches.filter((o) => o.wall === w.index && o.sill < 0.01).map((o) => ({ from: o.offset, to: o.offset + o.width, depth: o.depth })),
     ].sort((a, b) => a.from - b.from);
-    for (const m of marks) {
+    add(w.a, bend(0, marks[0]?.from ?? w.length));
+    marks.forEach((m, i) => {
+      const on = bend(m.to, marks[i + 1]?.from ?? w.length);
       add(at(m.from));
-      if (m.depth) { add(at(m.from, m.depth)); add(at(m.to, m.depth)); add(at(m.to)); } else { runs.push([]); add(at(m.to)); }
-    }
+      if (m.depth) { add(at(m.from, m.depth), bend(m.from, m.to)); add(at(m.to, m.depth)); add(at(m.to), on); } else { runs.push([]); add(at(m.to), on); }
+    });
   }
   if (runs.length === 1) return [{ points: runs[0], closed: true }];
   // The last run carries on into the first.
